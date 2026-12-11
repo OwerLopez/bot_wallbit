@@ -98,6 +98,8 @@ class Engine:
         data, news = await asyncio.gather(market.snapshot(self.cfg.symbols), market.headlines())
         decision = await committee.decide(self.cfg.symbols, data, news, mandate)
         asset, fee = await asyncio.gather(self.api.asset(decision["simbolo"]), self.api.fee_rate())
+        if not self.cfg.live:  # en modo guiado compras en la app, que cobra 0.40% en Classic aunque la API cobre 0%
+            fee = (max(fee[0], 0.004), fee[1])
         second = data.get(decision["simbolo"])
         bought = any(i["side"] == "BUY" and i["state"] != "REJECTED" for i in self.j.intents(mandate["id"]))
         verdict = review(mandate=mandate, decision=decision, symbols=self.cfg.symbols, hard_cap=self.cfg.hard_cap,

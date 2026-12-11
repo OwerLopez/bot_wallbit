@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,7 +28,12 @@ def _key() -> str:
     if key := os.environ.get("WALLBIT_API_KEY", "").strip():
         return key
     file = os.environ.get("WALLBIT_API_KEY_FILE", "").strip()
-    return Path(file).read_text(encoding="utf-8-sig").strip() if file and Path(file).is_file() else ""
+    path = ROOT / file  # una ruta absoluta reemplaza a ROOT
+    if not file or not path.is_file():
+        return ""
+    text = path.read_text(encoding="utf-8-sig", errors="ignore").strip()
+    found = re.search(r"wlb_\w+", text)  # el archivo puede traer texto alrededor de la clave
+    return found.group(0) if found else text
 
 
 @dataclass(frozen=True)
