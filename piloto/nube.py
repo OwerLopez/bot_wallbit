@@ -5,6 +5,8 @@ no se guarda, no se registra y no se mezcla con la de nadie. Aquí no se envían
 """
 from __future__ import annotations
 
+import hashlib
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -19,7 +21,7 @@ from .wallbit import Wallbit
 
 # Cuánto puede guardar la red de Vercel cada dato público, en segundos.
 TTL = {"precios": 10, "velas": 10, "movimientos": 30, "mapa": 45, "noticias": 120, "calendario": 1800, "empresa": 21600, "buscar": 600,
-       "pulso": 300, "comparar": 300, "estrategias": 1800, "escenarios": 1800, "aportes": 1800}
+       "pulso": 300, "comparar": 300, "estrategias": 1800, "escenarios": 1800, "aportes": 1800, "perspectiva": 900, "radar": 900, "modelo": 3600}
 
 
 @asynccontextmanager
@@ -39,11 +41,27 @@ app = FastAPI(title="Proofline", docs_url=None, redoc_url=None, openapi_url=None
 app.include_router(terminal.build("web", wallbit))
 
 
+# Solicitudes por minuto de cada visitante. Frena abusos y que alguien use la web para probar claves ajenas.
+LIMITS = {"w": 30, "t": 240}
+_seen: dict[tuple, int] = {}
+
+
+def too_many(req: Request, zone: str) -> bool:
+    who = req.headers.get("x-real-ip") or (req.client.host if req.client else "")
+    slot = (zone, hashlib.sha256(who.encode()).digest()[:8], int(time.time() // 60))
+    if len(_seen) > 5000:
+        _seen.clear()
+    _seen[slot] = _seen.get(slot, 0) + 1
+    return _seen[slot] > LIMITS[zone]
+
+
 @app.middleware("http")
 async def guard(req: Request, call_next):
     origin = req.headers.get("origin")
     if req.method == "POST" and origin and origin.split("//")[-1] != req.headers.get("host"):
         resp = JSONResponse({"detail": "Origen no permitido."}, 403)
+    elif (zone := (req.url.path.split("/") + ["", "", ""])[2]) in LIMITS and req.url.path.startswith("/api/") and too_many(req, zone):
+        resp = JSONResponse({"detail": "Vas muy rápido. Espera un minuto."}, 429, {"Retry-After": "60"})
     else:
         resp = await call_next(req)
     for name, value in HEADERS.items():

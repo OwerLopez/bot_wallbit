@@ -159,7 +159,7 @@ const resized = new ResizeObserver(list => { for (const {target: b} of list) if 
 export function lines(box, options) {
   const {x, series, y = fmt.num, height = 260, zero, label} = options;
   box.chart = options; box.chartWidth = box.clientWidth; resized.observe(box);
-  const W = Math.max(320, Math.round(box.clientWidth || 900)), H = height, L = 8, R = 62, T = 12, B = 24, all = series.flatMap(q => q.values).concat(zero ?? []);
+  const W = Math.max(320, Math.round(box.clientWidth || 900)), H = height, L = 8, R = 62, T = 12, B = 24, all = series.flatMap(q => [...q.values, ...(q.band || [])]).filter(v => v != null).concat(zero ?? []);
   let lo = Math.min(...all), hi = Math.max(...all);
   const raw = (hi - lo || 1) / 4, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].find(k => k * mag >= raw) * mag;
   lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step; if (hi === lo) hi = lo + step;
@@ -172,8 +172,8 @@ export function lines(box, options) {
   if (zero != null) svg.append(s("line", {x1: L, x2: W - R, y1: py(zero), y2: py(zero), class: "zeroline"}));
   for (let i = 0; i < 6; i++) { const k = Math.round(i * (n - 1) / 5); svg.append(s("text", {x: px(k), y: H - 6, "text-anchor": i === 0 ? "start" : i === 5 ? "end" : "middle"}, x[k])); }
   for (const q of series) {
-    const d = q.values.map((v, i) => `${i ? "L" : "M"}${px(i).toFixed(1)} ${py(v).toFixed(1)}`).join("");
-    if (q.band) svg.append(s("path", {d: d + q.band.map((v, i) => [v, i]).reverse().map(([v, i]) => `L${px(i).toFixed(1)} ${py(v).toFixed(1)}`).join("") + "Z", class: "band", style: {fill: q.color}}));
+    const d = q.values.map((v, i) => [v, i]).filter(([v]) => v != null).map(([v, i], k) => `${k ? "L" : "M"}${px(i).toFixed(1)} ${py(v).toFixed(1)}`).join("");
+    if (q.band) svg.append(s("path", {d: d + q.band.map((v, i) => [v, i]).filter(([v]) => v != null).reverse().map(([v, i]) => `L${px(i).toFixed(1)} ${py(v).toFixed(1)}`).join("") + "Z", class: "band", style: {fill: q.color}}));
     else svg.append(s("path", {d, class: "serie" + (q.dim ? " dim" : ""), style: {stroke: q.color}, pathLength: 1}));
   }
   const cross = s("line", {y1: T, y2: H - B, class: "cross", visibility: "hidden"}); svg.append(cross);

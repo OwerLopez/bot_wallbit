@@ -1,0 +1,199 @@
+{
+ "version": 1,
+ "horizonte": 21,
+ "caida_pct": 10.0,
+ "variables": [
+  "vol_5",
+  "vol_22",
+  "vol_66",
+  "vol_252",
+  "baja_22",
+  "ret_21",
+  "ret_126",
+  "caida",
+  "mercado_22",
+  "mercado_252",
+  "ret_mercado_21"
+ ],
+ "media": [
+  -4.301703,
+  -4.161655,
+  -4.101103,
+  -4.053468,
+  0.478588,
+  0.009457,
+  0.058416,
+  -0.164954,
+  -4.708139,
+  -4.545319,
+  0.011317
+ ],
+ "desvio": [
+  0.702108,
+  0.601896,
+  0.567103,
+  0.531699,
+  0.204617,
+  0.108358,
+  0.260806,
+  0.240621,
+  0.47791,
+  0.344443,
+  0.050713
+ ],
+ "vol": {
+  "coef": [
+   0.069221,
+   0.041735,
+   0.123762,
+   0.266059,
+   0.011519,
+   0.016364,
+   0.024225,
+   -0.050675,
+   0.038504,
+   -0.125745,
+   -0.078993
+  ],
+  "base": -4.161314
+ },
+ "cuantiles": {
+  "0.1": -1.2345,
+  "0.5": 0.1879,
+  "0.9": 1.3884
+ },
+ "caida": {
+  "coef": [
+   0.20543,
+   0.014573,
+   0.072443,
+   0.478066,
+   0.040674,
+   0.089282,
+   0.021489,
+   -0.079585,
+   0.112642,
+   -0.545115,
+   -0.08449,
+   0.47012
+  ],
+  "base": -0.056511
+ },
+ "ficha": {
+  "entrenado": "2026-12-11",
+  "desde": "2017-12-12",
+  "hasta": "2025-12-01",
+  "prueba_hasta": "2026-11-10",
+  "activos": 137,
+  "observaciones": 90319,
+  "probadas": 78406,
+  "fuente": "Yahoo Finance, cierres diarios ajustados",
+  "fuera_de_muestra": {
+   "cobertura": 0.774,
+   "mejora_vs_anual": 0.2449,
+   "mejora_vs_mes": 0.2792,
+   "auc_caida": 0.7511,
+   "brier_caida": 0.0841,
+   "auc_direccion": 0.5587
+  },
+  "por_anio": {
+   "2020": {
+    "n": 11444,
+    "cobertura": 0.6501,
+    "mejora_vs_anual": 0.2224,
+    "mejora_vs_mes": -0.0408,
+    "auc_caida": 0.7111,
+    "tasa_caida": 0.197,
+    "brier_caida": 0.0447,
+    "auc_direccion": 0.6356
+   },
+   "2021": {
+    "n": 11362,
+    "cobertura": 0.8398,
+    "mejora_vs_anual": 0.4923,
+    "mejora_vs_mes": 0.1607,
+    "auc_caida": 0.7816,
+    "tasa_caida": 0.117,
+    "brier_caida": 0.1242,
+    "auc_direccion": 0.5926
+   },
+   "2022": {
+    "n": 11352,
+    "cobertura": 0.7385,
+    "mejora_vs_anual": 0.2719,
+    "mejora_vs_mes": 0.3548,
+    "auc_caida": 0.725,
+    "tasa_caida": 0.2722,
+    "brier_caida": 0.0701,
+    "auc_direccion": 0.6123
+   },
+   "2023": {
+    "n": 11504,
+    "cobertura": 0.7905,
+    "mejora_vs_anual": 0.4852,
+    "mejora_vs_mes": 0.3874,
+    "auc_caida": 0.7337,
+    "tasa_caida": 0.1101,
+    "brier_caida": 0.0722,
+    "auc_direccion": 0.4423
+   },
+   "2024": {
+    "n": 11508,
+    "cobertura": 0.8214,
+    "mejora_vs_anual": -0.0839,
+    "mejora_vs_mes": 0.3547,
+    "auc_caida": 0.7868,
+    "tasa_caida": 0.1104,
+    "brier_caida": 0.0291,
+    "auc_direccion": 0.5671
+   },
+   "2025": {
+    "n": 11372,
+    "cobertura": 0.8031,
+    "mejora_vs_anual": 0.3628,
+    "mejora_vs_mes": 0.4176,
+    "auc_caida": 0.7837,
+    "tasa_caida": 0.1534,
+    "brier_caida": 0.1388,
+    "auc_direccion": 0.5502
+   },
+   "2026": {
+    "n": 9864,
+    "cobertura": 0.7744,
+    "mejora_vs_anual": -0.0779,
+    "mejora_vs_mes": 0.3258,
+    "auc_caida": 0.7333,
+    "tasa_caida": 0.1868,
+    "brier_caida": 0.1145,
+    "auc_direccion": 0.5048
+   }
+  },
+  "calibracion": [
+   [
+    0.0311,
+    0.0136,
+    806
+   ],
+   [
+    0.0761,
+    0.0691,
+    1896
+   ],
+   [
+    0.1467,
+    0.149,
+    3551
+   ],
+   [
+    0.2597,
+    0.2466,
+    2299
+   ],
+   [
+    0.4869,
+    0.4611,
+    1312
+   ]
+  ]
+ }
+}

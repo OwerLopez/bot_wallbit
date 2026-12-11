@@ -15,8 +15,11 @@ KEY = "clave-de-prueba-solo-lectura"
 
 
 @pytest.fixture(autouse=True)
-def sin_pausa():
+def sin_pausa(tmp_path, monkeypatch):
+    monkeypatch.setattr(wallbit, "_PAUSE_FILE", tmp_path / "pausa.json")  # nunca la pausa real del equipo
     wallbit._paused.clear()
+    wallbit._recent.clear()
+    nube._seen.clear()
     yield
     wallbit._paused.clear()
 
@@ -95,6 +98,41 @@ def test_clave_desde_el_archivo_privado(tmp_path, monkeypatch):
     (tmp_path / "llave.txt").write_text(f"mi clave: {fake}\n", encoding="utf-8")
     (tmp_path / ".env").write_text("WALLBIT_API_KEY_FILE=llave.txt\n", encoding="utf-8")
     assert config.find_key() == (fake, "archivo privado")
+
+
+def test_la_pausa_sobrevive_a_un_reinicio():
+    base = "https://api.wallbit.io"
+
+    async def run():
+        w = Wallbit(KEY, base, httpx.MockTransport(lambda r: httpx.Response(429, headers={"retry-after": "600"})))
+        with pytest.raises(WallbitError):
+            await w.balances()
+        await w.close()
+
+    asyncio.run(run())
+    wallbit._paused.clear()  # como si el programa volviera a empezar
+    assert 590 <= wallbit.usage(base)["pausa_s"] <= 600
+
+
+def test_visitante_que_abusa_recibe_429():
+    web = TestClient(nube.app)
+    codes = [web.get("/api/w/consumo").status_code for _ in range(nube.LIMITS["w"] + 1)]
+    assert codes[:-1] == [200] * nube.LIMITS["w"] and codes[-1] == 429
+
+
+def test_modelo_de_riesgo():
+    import math
+    import random
+    from piloto import riesgo
+    rng, price, hist = random.Random(1), 100.0, {}
+    for i in range(400):
+        price *= math.exp(rng.gauss(0, .01))
+        hist[f"2025-{i:04d}"] = price
+    o = riesgo.outlook(hist, hist)
+    assert o["bajo"] < o["precio"] < o["alto"] and 0 < o["caida_pct"] < 100 and 1 <= o["nivel"] <= 7
+    calm = {k: 100 * math.exp(math.log(v / 100) / 5) for k, v in hist.items()}
+    assert riesgo.outlook(calm, hist)["vol_pct"] < o["vol_pct"]  # un activo más tranquilo estima menos riesgo
+    assert riesgo.outlook(dict(list(hist.items())[:100]), hist) is None
 
 
 # ---------- datos ----------

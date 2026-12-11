@@ -14,3 +14,4 @@ API.txt
 .vercel
 .env*
 !.env.example
+modelo/datos/

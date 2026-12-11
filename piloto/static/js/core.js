@@ -82,7 +82,22 @@ export const key = {  // solo edición web: vive en esta pestaña y se borra al 
   set: v => v ? sessionStorage.setItem("pl:key", v) : sessionStorage.removeItem("pl:key"),
 };
 export const link = {latency: null, ok: true};
-export async function api(path, body) {
+// Lo que se pidió hace poco no se vuelve a pedir: cuida el límite de consultas de Wallbit.
+const FRESH = [["/api/w/activos", 600e3], ["/api/w/expediente", 180e3], ["/api/w/movimientos", 60e3], ["/api/t/perspectiva", 600e3], ["/api/t/radar", 600e3]];
+const memory = new Map(), flying = new Map();
+export const pause = {until: 0, left: () => Math.max(0, Math.ceil((pause.until - Date.now()) / 1000))};
+export const forget = () => memory.clear();
+export function api(path, body) {
+  if (body !== undefined) return request(path, body);
+  const ttl = FRESH.find(([p]) => path.startsWith(p))?.[1], hit = memory.get(path);
+  if (ttl && hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.data);
+  if (flying.has(path)) return flying.get(path);
+  const job = request(path).then(data => { if (ttl) { if (memory.size > 80) memory.clear(); memory.set(path, {at: Date.now(), data}); } return data; }).finally(() => flying.delete(path));
+  flying.set(path, job);
+  return job;
+}
+async function request(path, body) {
+  if (path.startsWith("/api/w/") && path !== "/api/w/consumo" && pause.left()) throw Object.assign(new Error(`Wallbit pidió una pausa. Vuelve en ${Math.ceil(pause.left() / 60)} min.`), {status: 429});
   const headers = {};
   if (!WEB) headers["X-Piloto-Token"] = meta("token");
   else if (path.startsWith("/api/w/") && key.get()) headers["X-Wallbit-Key"] = key.get();
@@ -99,6 +114,7 @@ export async function api(path, body) {
   }
   link.ok = true; link.latency = Math.round(performance.now() - t); emit("link");
   const data = await r.json().catch(() => ({}));
+  if (r.status === 429 && path.startsWith("/api/w/")) pause.until = Date.now() + (Number(r.headers.get("retry-after")) || 60) * 1000;
   if (!r.ok) throw Object.assign(new Error(typeof data.detail === "string" ? data.detail : "No se pudo completar la acción."), {status: r.status});
   return data;
 }
@@ -171,8 +187,17 @@ export function startPolling() {
 }
 
 // ---------- cuenta ----------
-let reading = false;
+let reading = false, lastRead = 0;
+// Al recargar la página se usa lo leído hace menos de dos minutos. Vive en esta pestaña y se borra al cerrarla.
+const snap = {
+  get() { try { const x = JSON.parse(sessionStorage.getItem("pl:cuenta")); return x && Date.now() - new Date(x.at) < 120e3 ? x : null; } catch { return null; } },
+  set(v) { try { v ? sessionStorage.setItem("pl:cuenta", JSON.stringify(v)) : sessionStorage.removeItem("pl:cuenta"); } catch { /* sin almacenamiento */ } },
+};
+export function dropAccount() { state.account = null; state.linked = false; state.accountError = ""; lastRead = 0; pause.until = 0; snap.set(null); forget(); }
 export async function loadAccount(quiet) {
+  if (!state.account && snap.get()) { state.account = snap.get(); state.linked = true; emit("account"); return; }
+  const wait = Math.ceil((15e3 - (Date.now() - lastRead)) / 1000);
+  if (wait > 0 && state.account) { if (!quiet) toast(`Tus datos ya están al día. Podrás actualizar en ${wait} s.`); return; }
   if (WEB && !key.get()) { state.account = null; state.accountError = ""; emit("account"); return; }
   if (reading) return;
   reading = true;
@@ -182,7 +207,7 @@ export async function loadAccount(quiet) {
       for (const k of ["tarjetas", "billeteras", "comision_api_pct", "cambio"]) next[k] = old[k];
       next.servicios = [...next.servicios, ...old.servicios.filter(o => !next.servicios.some(n => n.nombre === o.nombre))];
     }
-    state.account = next; state.accountError = ""; state.linked = true;
+    state.account = next; state.accountError = ""; state.linked = true; lastRead = Date.now(); snap.set(next);
   } catch (e) {
     state.linked = e.status !== 401;
     if (!state.linked) { state.account = null; if (WEB) key.set(""); }

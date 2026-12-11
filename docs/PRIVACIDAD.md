@@ -2,7 +2,7 @@
 
 ## Edición web
 
-Cada persona usa su propia clave de Wallbit. Queda en la memoria de esa pestaña (`sessionStorage`) y se borra al cerrarla. Viaja por HTTPS en la cabecera `X-Wallbit-Key` únicamente a las rutas `/api/w/`, se usa en esa solicitud y se descarta. El servidor no tiene base de datos, no guarda la clave ni los datos de la cuenta, y marca esas respuestas como `no-store`. Los nombres y direcciones de terceros que Wallbit incluye en los movimientos se eliminan antes de mostrarlos. Las alertas, la lista y los ajustes quedan en el navegador. La web no tiene ninguna ruta que envíe una orden.
+Cada persona usa su propia clave de Wallbit. Queda en la memoria de esa pestaña (`sessionStorage`) y se borra al cerrarla, igual que la última lectura de tu cuenta. Viaja por HTTPS en la cabecera `X-Wallbit-Key` únicamente a las rutas `/api/w/`, se usa en esa solicitud y se descarta. El servidor no tiene base de datos, no guarda la clave ni los datos de la cuenta, y marca esas respuestas como `no-store`. Los nombres y direcciones de terceros que Wallbit incluye en los movimientos se eliminan antes de mostrarlos. Las alertas, la lista y los ajustes quedan en el navegador. La web no tiene ninguna ruta que envíe una orden.
 
 ## Edición local
 

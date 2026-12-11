@@ -11,10 +11,11 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import cuant, datos, market
+from . import cuant, datos, market, riesgo
+from .config import OFFICIAL_HOST
 from .executor import read_tx
 from .guardian import fee_for, review
-from .wallbit import Wallbit, WallbitError
+from .wallbit import Wallbit, WallbitError, usage
 
 APP_FEE = 0.004      # tarifa publicada del plan Classic en la app
 MAX_WEB = 1_000_000  # en la web no se envían órdenes: solo acota el cálculo
@@ -190,7 +191,8 @@ def build(edition: str, wallbit, cap=lambda: MAX_WEB) -> APIRouter:
         except datos.SinDatos as exc:
             raise HTTPException(503, str(exc)) from exc
         except WallbitError as exc:
-            raise HTTPException(exc.status if exc.status in (401, 403, 429) else 502, str(exc)) from exc
+            headers = {"Retry-After": "60"} if exc.status == 429 else None
+            raise HTTPException(exc.status if exc.status in (401, 403, 429) else 502, str(exc), headers) from exc
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -312,7 +314,44 @@ def build(edition: str, wallbit, cap=lambda: MAX_WEB) -> APIRouter:
             return {"s": sym(s), **await asyncio.to_thread(cuant.montecarlo, p, dias)}
         return await guard(job())
 
+    # ---------- modelo de riesgo ----------
+    async def forecast(symbol: str) -> dict:
+        hist, bench = await asyncio.gather(datos.closes(symbol), datos.closes("SPY"))
+        out = await asyncio.to_thread(riesgo.outlook, hist, bench)
+        if not out:
+            raise datos.SinDatos(f"{symbol} tiene menos de un año de historia: no alcanza para estimar.")
+        return {"s": symbol, **out}
+
+    @api.get("/api/t/perspectiva")
+    async def outlook(s: str):
+        return await guard(datos.cached(("persp", sym(s)), 900, lambda: forecast(sym(s))))
+
+    @api.get("/api/t/radar")
+    async def radar(s: str = Query(max_length=200)):
+        async def one(x):
+            try:
+                f = await datos.cached(("persp", x), 900, lambda: forecast(x))
+                trend = cuant.pulse(list((await datos.closes(x)).values()))
+                keep = ("s", "precio", "bajo_pct", "alto_pct", "caida_pct", "vol_pct", "nivel")
+                return {**{k: f[k] for k in keep}, "tendencia": trend["etiqueta"], "puntaje": trend["puntaje"]}
+            except datos.SinDatos:
+                return None
+
+        async def job():
+            rows = await asyncio.gather(*(one(x) for x in many(s, 12)))
+            return [r for r in rows if r]
+        return await guard(job())
+
+    @api.get("/api/t/modelo")
+    async def model_card():
+        m = riesgo.model()
+        return {"horizonte": m["horizonte"], "caida_pct": m["caida_pct"], **m["ficha"]}
+
     # ---------- tu cuenta ----------
+    @api.get("/api/w/consumo")
+    async def consumption():
+        return usage(f"https://{OFFICIAL_HOST}")
+
     @api.get("/api/w/cuenta")
     async def my_account(req: Request, completa: bool = True):
         return await mine(req, lambda w: account(w, completa))

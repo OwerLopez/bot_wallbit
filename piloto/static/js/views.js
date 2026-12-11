@@ -1,8 +1,9 @@
 // Mercado, cartera, agente, laboratorio, calendario y cuenta.
-import {$, h, s, api, attempt, button, delta, emit, empty, fmt, icon, key, link, loadAccount, loading, logo, numInput, on, prefs, quotes, readNum, watch, select, state, toast, tone, track, WEB, FIXED} from "./core.js";
+import {$, h, s, api, attempt, button, delta, dropAccount, emit, empty, fmt, icon, key, link, loadAccount, loading, logo, numInput, on, pause, prefs, quotes, readNum, watch, select, state, toast, tone, track, WEB, FIXED} from "./core.js";
 import {bars, C, columns, donut, gauge, hideTip, legend, lines, matrix, showTip, treemap} from "./charts.js";
 import {miniChart, newsList, toggleWatch} from "./herramientas.js";
 import {companyCard, movesTable, positions} from "./terminal.js";
+import {modal} from "./ventanas.js";
 
 const head = (title, text, ...actions) => h("header", {class: "view-head"}, h("div", null, h("h1", null, title), text && h("p", null, text)), h("div", {class: "actions"}, actions));
 const panel = (title, ...kids) => h("section", {class: "panel"}, title && h("h2", null, title), kids);
@@ -152,51 +153,77 @@ async function bank() {
 }
 
 // ==================== AGENTE ====================
-let agentSym = "", running = false, engineTimer;
-const STAGES = [["Precios", "Reúne dos años de historia"], ["Tendencia", "Calcula siete indicadores"], ["Riesgo", "Mide caídas y volatilidad"], ["Empresa", "Lee informes y noticias"], ["Costos", "Suma comisiones y saldo"], ["Controles", "Decide si pasa"]];
+let agentSym = "", running = false, engineTimer, agentUsd = 5;
 export const agent = {
   mount(root) {
-    root.append(head("Agente", "Revisa un activo con datos reales antes de que pongas tu dinero. Muestra cada paso y puede decir que no."),
-      h("section", {class: "panel agent-ask"}, h("form", {class: "inline", onsubmit: e => { e.preventDefault(); analyze($("agent-sym").value.trim().toUpperCase()); }}, h("input", {id: "agent-sym", placeholder: "Símbolo, por ejemplo NVDA", maxlength: 15, "aria-label": "Símbolo", value: state.symbol, autocomplete: "off"}), numInput("5", {id: "agent-usd", "aria-label": "Monto en dólares"}), h("button", {class: "btn primary", id: "agent-go"}, "Analizar")),
-        h("ol", {class: "stages", id: "stages"}, STAGES.map(([t, d]) => h("li", null, h("i", null, icon("check", 14)), h("b", null, t), h("small", null, d))))),
-      h("div", {id: "agent-out"}), !WEB && h("section", {class: "panel", id: "engine"}));
+    root.append(head("Agente", "Elige un activo y mira su riesgo, su costo y hasta dónde podría moverse antes de poner dinero.", button([icon("info", 16), "Cómo lo calcula"], "btn ghost small", modelCard)),
+      h("section", {class: "panel agent-ask"}, h("form", {onsubmit: e => { e.preventDefault(); analyze($("agent-sym").value.trim().toUpperCase()); }},
+        h("label", {class: "field"}, h("span", null, "Activo"), h("input", {id: "agent-sym", maxlength: 15, value: state.symbol, autocomplete: "off", spellcheck: "false", list: "agent-list"})), h("datalist", {id: "agent-list"}, watch.map(x => h("option", {value: x}))),
+        h("label", {class: "field"}, h("span", null, "Monto en dólares"), numInput("5", {id: "agent-usd"})), h("button", {class: "btn primary", id: "agent-go"}, "Analizar")),
+        h("div", {class: "chips"}, watch.slice(0, 8).map(x => button([logo(x, 18), x], "chip", () => analyze(x))))),
+      h("div", {id: "agent-out"}),
+      h("section", {class: "panel"}, h("div", {class: "panel-top"}, h("h2", null, "Compara tu lista"), h("span", {class: "mute"}, "De menor a mayor riesgo")), h("div", {id: "radar"}, loading(5))),
+      !WEB && h("details", {class: "panel", id: "engine-box"}, h("summary", null, "Motor de ejecución"), h("div", {id: "engine"})));
     on("analyze", analyze);
   },
-  show() { if (!agentSym) analyze(state.symbol); if (!WEB) { engine(); clearInterval(engineTimer); engineTimer = setInterval(() => state.view === "agente" && engine(), 4000); } },
+  show() { if (!agentSym) analyze(state.symbol); radar(); if (!WEB) { engine(); clearInterval(engineTimer); engineTimer = setInterval(() => state.view === "agente" && engine(), 4000); } },
   hide() { clearInterval(engineTimer); },
 };
 async function analyze(sym) {
   if (!sym || running) return;
-  running = true; agentSym = sym; $("agent-sym").value = sym; $("agent-go").disabled = true;
-  const items = [...$("stages").children], mark = (n, cls) => items.forEach((li, i) => { li.className = i < n ? "done" : i === n ? cls || "now" : ""; });
+  running = true; agentSym = sym; $("agent-sym").value = sym; $("agent-go").disabled = true; $("agent-go").textContent = "Analizando…";
   $("agent-out").replaceChildren(panel(null, loading(5)));
-  const usd = Math.max(2, readNum($("agent-usd")) || 5);
-  mark(0);
+  agentUsd = Math.max(1, readNum($("agent-usd")) || 5);
+  const q = encodeURIComponent(sym);
   try {
-    const job = Promise.all([api("/api/w/expediente?s=" + encodeURIComponent(sym)), state.account ? api("/api/w/orden", {symbol: sym, side: "BUY", amount: usd}).catch(e => ({error: e.message})) : null]);
-    const tick = setInterval(() => { const n = items.findIndex(li => li.className === "now"); if (n >= 0 && n < 4) mark(n + 1); }, 450);
-    const [d, t] = await job.finally(() => clearInterval(tick));
-    mark(6); report(d, t, usd);
-  } catch (e) { mark(Math.max(0, items.findIndex(li => li.className === "now")), "fail"); $("agent-out").replaceChildren(panel(null, empty("No se pudo analizar " + sym, e.message))); }
-  finally { running = false; $("agent-go").disabled = false; }
+    const [d, f, t] = await Promise.all([api("/api/w/expediente?s=" + q).catch(e => { if (e.status === 429) return api("/api/t/pulso?s=" + q).then(() => { throw e; }); throw e; }), api("/api/t/perspectiva?s=" + q).catch(e => ({error: e.message})),
+      state.account ? api("/api/w/orden", {symbol: sym, side: "BUY", amount: agentUsd}).catch(e => ({error: e.message})) : null]);
+    report(d, f, t);
+  } catch (e) { $("agent-out").replaceChildren(panel(null, empty("No se pudo analizar " + sym, e.message, button("Reintentar", "btn ghost small", () => analyze(sym))))); }
+  finally { running = false; $("agent-go").disabled = false; $("agent-go").textContent = "Analizar"; }
 }
-function report(d, t, usd) {
-  const r = d.riesgo, checks = [...d.controles, ...(t?.controles || []).filter(c => !/Precio contrastado|cotiza/.test(c.text))], bad = checks.filter(c => c.ok === false).length;
-  const verdict = t?.ok === false || t?.error ? ["No pasa los controles", "bad"] : bad >= 2 ? ["Pasa con riesgos altos", "warn"] : bad ? ["Pasa con una advertencia", "warn"] : checks.some(c => c.ok === null) ? ["Falta el precio oficial de Wallbit", "warn"] : ["Pasa los controles", "ok"];
-  const m = (k, v, why, cls) => h("div", {class: "metric", title: why}, h("span", null, k), h("b", {class: cls || ""}, v), h("small", null, why));
+const RISK = ["", "Muy bajo", "Bajo", "Bajo a medio", "Medio", "Medio a alto", "Alto", "Muy alto"];
+const scale = n => h("div", {class: "risk-scale", role: "img", "aria-label": `Riesgo ${n} de 7: ${RISK[n]}`}, Array.from({length: 7}, (_, i) => h("i", {class: i + 1 === n ? "on" : "", data: {n: i + 1}}, i + 1)));
+function report(d, f, t) {
+  const r = d.riesgo, usd = agentUsd, good = !f.error, checks = [...d.controles, ...(t?.controles || []).filter(c => !/Precio contrastado|cotiza/.test(c.text))], bad = checks.filter(c => c.ok === false).length;
+  const [title, cls] = t?.ok === false || t?.error ? ["No pasa los controles", "bad"] : bad >= 2 ? ["Riesgo alto", "warn"] : bad ? ["Pasa con una advertencia", "warn"] : checks.some(c => c.ok === null) ? ["Falta el precio oficial", "warn"] : ["Pasa los controles", "ok"];
+  const price = d.oficial?.price ?? (good ? f.precio : null), money = p => fmt.usd(usd * (1 + p / 100));
+  const why = [`La tendencia es ${d.pulso.etiqueta.toLowerCase()}.`, `En el último año ${r.total_pct >= 0 ? "subió" : "bajó"} ${fmt.pct(Math.abs(r.total_pct), false)} y su peor caída fue de ${fmt.pct(Math.abs(r.caida_max_pct), false)}.`, good && `En un mes lo normal sería verlo entre ${fmt.usd(f.bajo)} y ${fmt.usd(f.alto)}.`].filter(Boolean).join(" ");
+  const m = (k, v, sub, c) => h("div", {class: "metric"}, h("span", null, k), h("b", {class: c || ""}, v), h("small", null, sub)), fan = h("div");
+  const src = [["Wallbit", Boolean(d.oficial), d.oficial ? "Precio oficial " + fmt.usd(d.oficial.price) : state.linked ? "Sin respuesta ahora" : "Conecta tu cuenta"], ["Yahoo Finance", true, "Precios de dos años"], ["SEC", Boolean(d.empresa?.informes?.length), d.empresa?.informes?.length ? `${d.empresa.informes.length} informes` : "Sin informes para este activo"], ["Noticias", Boolean(d.noticias?.length), `${d.noticias?.length || 0} titulares`], ["Modelo de riesgo", good, good ? (f.aciertos_pct != null ? `Acertó ${f.aciertos_pct} % de ${f.pruebas} pruebas` : "Activo") : f.error]];
   $("agent-out").replaceChildren(
-    h("section", {class: "panel verdict " + verdict[1]}, logo(d.s, 52, d.oficial?.logo_url), h("div", null, h("h2", null, `${d.s}: ${verdict[0][0].toLowerCase()}${verdict[0].slice(1)}`), h("p", null, `${d.oficial?.name || d.empresa?.actividad || ""} ${d.oficial?.price ? "· " + fmt.usd(d.oficial.price) + " en Wallbit" : ""}`)),
-      h("div", {class: "actions"}, button("Ver gráfico", "btn ghost", () => select(d.s)), button(`Preparar compra de ${fmt.usd(usd)}`, "btn primary", () => { select(d.s); emit("ticket", {side: "BUY", amount: usd}); }))),
+    h("section", {class: "panel verdict " + cls}, logo(d.s, 56, d.oficial?.logo_url), h("div", null, h("span", {class: "state " + (cls === "ok" ? "ok" : cls === "bad" ? "bad" : "")}, title), h("h2", null, `${d.oficial?.name || d.s}${price ? ", " + fmt.usd(price) : ""}`), h("p", null, why)),
+      h("div", {class: "actions"}, button("Ver gráfico", "btn ghost", () => select(d.s)), button(`Preparar ${fmt.usd(usd)}`, "btn primary", () => { select(d.s); emit("ticket", {side: "BUY", amount: usd}); }))),
+    h("div", {class: "agent-main"},
+      h("section", {class: "panel"}, h("div", {class: "panel-top"}, h("h2", null, "Hasta dónde podría moverse en un mes"), good && h("span", {class: "mute"}, "8 de cada 10 casos")), good ? fan : empty("Sin estimación", f.error), good && h("p", {class: "hint"}, "La franja muestra cuánto podría moverse, no si subirá o bajará.")),
+      h("section", {class: "panel"}, h("h2", null, `Si pones ${fmt.usd(usd)}`), h("div", {class: "metrics"}, good && m("Rango en un mes", `${money(f.bajo_pct)} a ${money(f.alto_pct)}`, "8 de cada 10 casos"), good && m("Chance de caer 10 %", fmt.pct(f.caida_pct, false), "En algún momento del mes", f.caida_pct > 25 ? "down" : ""), m("Costo de entrar y salir", fmt.usd(usd * .008), "Comisión de la app"), m("Punto de equilibrio", fmt.pct(.8), "Debe subir al menos esto")), h("h3", {class: "gap"}, "Nivel de riesgo: ", RISK[good ? f.nivel : 6].toLowerCase()), good && scale(f.nivel))),
     h("div", {class: "cols-3"}, panel("Controles", h("ul", {class: "checks"}, checks.map(c => h("li", {class: c.ok === null ? "" : c.ok ? "ok" : "bad"}, icon(c.ok === null ? "info" : c.ok ? "check" : "cross", 15), c.text)), t?.error && h("li", {class: "bad"}, icon("cross", 15), t.error))),
-      panel("Riesgo del último año", h("div", {class: "metrics"}, m("Resultado", fmt.pct(r.total_pct), "Con dividendos", tone(r.total_pct)), m("Volatilidad", fmt.pct(r.vol_pct, false), d.nivel), m("Peor caída", fmt.pct(r.caida_max_pct), "Desde su máximo", "down"), m("Día malo típico", fmt.pct(r.cvar95_pct), "Media del peor 5 %", "down"), m("Sharpe", r.sharpe ?? "—", "Premio por riesgo"), m("Beta", r.beta ?? "—", "Frente al S&P 500"))),
-      panel("Tendencia", gauge(d.pulso.puntaje, d.pulso.etiqueta), h("ul", {class: "votes"}, d.pulso.indicadores.map(i => h("li", null, h("span", null, i.nombre), h("b", {class: i.voto > 0 ? "up" : i.voto < 0 ? "down" : ""}, i.lectura)))))),
-    h("div", {class: "cols-2"}, panel("Empresa", companyCard(d.empresa, d.s)), panel("Noticias", newsList(d.noticias))),
-    h("p", {class: "hint center"}, "El agente mide riesgos y costos con datos públicos. No predice precios ni te dice qué comprar."));
+      panel("Tendencia", gauge(d.pulso.puntaje, d.pulso.etiqueta), h("ul", {class: "votes"}, d.pulso.indicadores.map(i => h("li", null, h("span", null, i.nombre), h("b", {class: i.voto > 0 ? "up" : i.voto < 0 ? "down" : ""}, i.lectura))))),
+      panel("Último año", h("div", {class: "metrics"}, m("Resultado", fmt.pct(r.total_pct), "Con dividendos", tone(r.total_pct)), m("Volatilidad", fmt.pct(r.vol_pct, false), d.nivel), m("Peor caída", fmt.pct(r.caida_max_pct), "Desde su máximo", "down"), m("Día malo típico", fmt.pct(r.cvar95_pct), "Media del peor 5 %", "down"), m("Sharpe", r.sharpe ?? "—", "Premio por riesgo"), m("Beta", r.beta ?? "—", "Frente al S&P 500")))),
+    h("div", {class: "cols-3"}, panel("Fuentes consultadas", h("ul", {class: "sources"}, src.map(([n, ok, x]) => h("li", {class: ok ? "ok" : ""}, h("i"), h("b", null, n), h("small", null, x)))), h("p", {class: "hint"}, "Consultado a las " + fmt.time(d.at) + ".")), panel("Empresa", companyCard(d.empresa, d.s)), panel("Noticias", newsList((d.noticias || []).slice(0, 4)))));
+  if (good) {
+    const past = f.historia.slice(-60), next = f.abanico.slice(1), pad = past.map(() => null).slice(1), mid = next.map(() => null);
+    lines(fan, {x: [...past.map(([x]) => fmt.date(x + "T12:00")), ...next.map(([n]) => n === 21 ? "En un mes" : `En ${n} sesiones`)], height: 270, y: v => fmt.num(v), label: `Precio de ${d.s} y rango estimado`,
+      series: [{color: C.series[0], values: [...pad, f.precio, ...next.map(x => x[2])], band: [...pad, f.precio, ...next.map(x => x[1])]}, {name: "Precio", color: C.ice, values: [...past.map(x => x[1]), ...mid]}, {name: "Rango alto", color: C.series[0], values: [...pad, f.precio, ...next.map(x => x[2])], dim: true}, {name: "Rango bajo", color: C.series[0], values: [...pad, f.precio, ...next.map(x => x[1])], dim: true}]});
+  }
+}
+async function radar() {
+  await attempt(async () => {
+    const rows = (await api("/api/t/radar?s=" + encodeURIComponent(watch.slice(0, 10).join(",")))).sort((a, b) => a.vol_pct - b.vol_pct);
+    $("radar").replaceChildren(rows.length ? h("div", {class: "table-wrap"}, h("table", null, h("thead", null, h("tr", null, ["Activo", "Riesgo", "Rango en un mes", "Chance de caer 10 %", "Tendencia", ""].map(x => h("th", {scope: "col"}, x)))), h("tbody", null, rows.map(x => h("tr", null, h("td", null, h("span", {class: "cell-asset"}, logo(x.s, 26), h("span", null, h("b", null, x.s), h("small", null, fmt.usd(x.precio))))), h("td", null, h("span", {class: "risk-pill", data: {n: x.nivel}}, `${x.nivel} de 7`)), h("td", null, `${fmt.pct(x.bajo_pct)} a ${fmt.pct(x.alto_pct)}`), h("td", null, fmt.pct(x.caida_pct, false)), h("td", {class: tone(x.puntaje)}, x.tendencia), h("td", null, button("Analizar", "btn ghost small", () => { analyze(x.s); $("main").scrollTo({top: 0, behavior: "smooth"}); }))))))) : empty("Agrega activos a tu lista"));
+  }, $("radar"));
+}
+async function modelCard() {
+  const d = await attempt(() => api("/api/t/modelo")); if (!d) return;
+  const o = d.fuera_de_muestra, p = x => fmt.pct(x * 100, false);
+  modal("Cómo lo calcula", body => body.append(h("p", null, `El modelo aprendió de ${fmt.num(d.observaciones)} observaciones de ${d.activos} activos, entre ${fmt.date(d.desde + "T12:00")} y ${fmt.date(d.hasta + "T12:00")}. Cada año se probó con un modelo que solo conocía los años anteriores.`),
+    h("dl", {class: "kv"}, [["El precio quedó dentro del rango", p(o.cobertura)], ["Menos error que usar la volatilidad del último mes", p(o.mejora_vs_mes)], ["Distingue los meses con caídas fuertes", `${fmt.num(o.auc_caida)} de 1`], ["Anticipa si sube o baja (2026)", `${fmt.num(d.por_anio["2026"].auc_direccion)} de 1`], ["Pruebas hechas", fmt.num(d.probadas)]].map(([k, x]) => h("div", null, h("dt", null, k), h("dd", null, x)))),
+    h("p", {class: "hint"}, "0.5 equivale a lanzar una moneda. Por eso el agente muestra el riesgo y no dice si el precio subirá o bajará.")));
 }
 async function engine() {
   let x; try { x = await api("/api/real/status"); } catch { return; }
   const act = (path, body) => attempt(async () => { await api("/api/real/" + path, body); engine(); });
-  $("engine").replaceChildren(h("div", {class: "panel-top"}, h("h2", null, "Motor de ejecución"), h("span", {class: "state " + (x.chain_ok ? "ok" : "bad")}, x.chain_ok ? "Bitácora íntegra" : "Bitácora alterada")),
+  $("engine").replaceChildren(h("div", {class: "panel-top"}, h("span", {class: "state " + (x.chain_ok ? "ok" : "bad")}, x.chain_ok ? "Bitácora íntegra" : "Bitácora alterada")),
     h("div", {class: "kpis"}, [["Estado", x.state], ["Vigilancia", x.watch?.on ? "Activa" : "Inactiva"], ["Órdenes reales", x.live ? "Activadas" : "Solo lectura"], ["Tope por orden", fmt.usd(x.hard_cap)]].map(([k, v]) => h("div", {class: "kpi"}, h("span", null, k), h("strong", {class: "sm"}, v)))),
     h("p", {class: "mute"}, x.message), h("div", {class: "actions"}, button(x.paused ? "Reanudar órdenes" : "Pausar órdenes", "btn ghost small", () => act("pause", {on: !x.paused})), button("Detener todo", "btn ghost small", () => act("stop", {}), {disabled: !(x.running || x.armed)})),
     h("details", null, h("summary", null, "Bitácora"), h("ol", {class: "log"}, x.events.slice(0, 15).map(e => h("li", null, h("time", null, fmt.stamp(e.ts)), h("span", null, e.text))))));
@@ -293,19 +320,36 @@ function curve() {
 
 // ==================== CUENTA ====================
 export const account = {
-  mount(root) { this.root = root; on("account", () => state.view === "conexion" && this.show()); on("link", () => { const e = $("lat"); if (e) e.textContent = link.latency + " ms"; }); },
+  mount(root) { this.root = root; on("account", () => state.view === "conexion" && this.show()); on("link", () => { const e = $("lat"); if (e) e.textContent = link.latency + " ms"; }); setInterval(() => state.view === "conexion" && !document.hidden && usage(), 10000); },
   show() {
-    const a = state.account, r = this.root;
+    const a = state.account, r = this.root, kv = rows => h("dl", {class: "kv"}, rows.map(([k, x]) => h("div", null, h("dt", null, k), h("dd", null, x))));
+    const toggle = (id, label, text, value, set) => h("label", {class: "switch"}, h("span", null, h("b", null, label), h("small", null, text)), h("input", {type: "checkbox", role: "switch", id, checked: value, onchange: e => set(e.target.checked)}));
     const src = [["Wallbit", "Saldos, inversiones, movimientos y precio oficial", "https://wallbit.io"], ["Yahoo Finance", "Gráficos, noticias y empresas. Hasta 15 min de retraso", "https://finance.yahoo.com"], ["SEC", "Informes oficiales de las empresas", "https://www.sec.gov"], ["Forex Factory", "Calendario económico", "https://www.forexfactory.com/calendar"]];
-    r.replaceChildren(head("Cuenta y conexión", "Qué está conectado y qué puede hacer Proofline con tu cuenta."),
-      h("div", {class: "cols-2"}, h("section", {class: "panel"}, h("div", {class: "panel-top"}, h("h2", null, "Wallbit"), h("span", {class: "state " + (a ? "ok" : "")}, a ? "Conectado" : state.linked ? "En pausa" : "Sin conectar")),
-        a ? h("div", {class: "services"}, a.servicios.map(x => h("div", {class: x.ok ? "ok" : "bad"}, h("i"), h("span", null, h("b", null, x.nombre), h("small", null, x.ok ? x.ruta : x.error)), h("em", null, x.ms + " ms")))) : h("p", {class: "mute"}, state.accountError || "Conecta tu cuenta para ver tus datos reales."),
-        h("div", {class: "actions"}, button(a ? "Cambiar clave" : "Conectar Wallbit", a ? "btn ghost" : "btn primary", () => emit("connect")), a && button("Desconectar", "btn ghost", disconnect))),
-        panel("Qué puede hacer", h("ul", {class: "checks"}, [[1, "Leer saldos, inversiones y movimientos"], [1, "Consultar precios oficiales y comisiones"], [1, "Comprobar que una compra apareció en tu historial"], [0, "Mover dinero o comprar sin que lo confirmes"], [0, "Guardar tu clave en internet"]].map(([y, t]) => h("li", {class: y ? "ok" : "bad"}, icon(y ? "check" : "cross", 15), y ? t : "No puede: " + t.toLowerCase()))), h("p", {class: "hint"}, WEB ? "Tu clave queda en esta pestaña y se borra al cerrarla. Viaja cifrada a Proofline solo para consultar Wallbit; no se guarda ni se registra." : "Tu clave queda en este equipo."))),
-      panel("De dónde salen los datos", h("ul", {class: "rows"}, src.map(([n, d, u]) => h("li", null, h("span", null, h("b", null, n), h("small", {class: "mute"}, " " + d)), h("a", {href: u, target: "_blank", rel: "noopener noreferrer"}, "Abrir")))), h("p", {class: "hint"}, "Respuesta de Proofline: ", h("b", {id: "lat"}, (link.latency ?? "—") + " ms"), ". Gráficos con ", h("a", {href: "https://www.tradingview.com/", target: "_blank", rel: "noopener noreferrer"}, "Lightweight Charts de TradingView"), ". Proofline es independiente y no pertenece a Wallbit.")));
+    r.replaceChildren(head("Cuenta y ajustes", "Tu conexión con Wallbit, tu privacidad y cómo funciona Proofline."),
+      h("div", {class: "cols-2"},
+        h("section", {class: "panel"}, h("div", {class: "panel-top"}, h("h2", null, "Cuenta de Wallbit"), h("span", {class: "state " + (a ? "ok" : "")}, a ? "Conectada" : state.linked ? "En pausa" : "Sin conectar")),
+          a ? kv([["Última lectura", fmt.stamp(a.at)], ["Servicios que responden", `${a.servicios.filter(x => x.ok).length} de ${a.servicios.length}`], ["Dónde está tu clave", WEB ? "Solo en esta pestaña" : "En tu equipo"], ["Plan de comisiones", fmt.pct(a.comision_app_pct, false) + " en la app"]]) : h("p", {class: "mute"}, state.accountError || "Conecta tu cuenta para ver tus datos reales."),
+          a && h("details", null, h("summary", null, "Ver cada servicio"), h("div", {class: "services"}, a.servicios.map(x => h("div", {class: x.ok ? "ok" : "bad"}, h("i"), h("span", null, h("b", null, x.nombre), h("small", null, x.ok ? x.ruta : x.error)), h("em", null, x.ms + " ms"))))),
+          h("div", {class: "actions gap"}, button(a ? "Cambiar cuenta" : "Conectar Wallbit", a ? "btn ghost" : "btn primary", () => emit("connect")), a && button("Actualizar", "btn ghost", () => loadAccount()), (a || state.linked) && button("Desconectar", "btn ghost", disconnect), h("a", {class: "btn ghost", href: "https://developer.wallbit.io/dashboard", target: "_blank", rel: "noopener noreferrer"}, "Administrar claves"))),
+        h("section", {class: "panel"}, h("div", {class: "panel-top"}, h("h2", null, "Consultas a Wallbit"), h("span", {class: "state", id: "use-state"}, "—")), h("div", {class: "meter"}, h("i", {id: "use-bar"})), h("div", {id: "use-text", class: "mute"}, "Midiendo…"), toggle("set-auto", "Actualizar sola", "Cada 5 minutos, solo con la página a la vista", prefs.get("auto", true), x => prefs.set("auto", x)), h("p", {class: "hint"}, "Proofline agrupa las consultas y espera si Wallbit lo pide."))),
+      h("div", {class: "cols-2"},
+        panel("Privacidad y pantalla", toggle("set-private", "Ocultar saldos", "Difumina tus montos, útil si compartes pantalla", prefs.get("privado", false), x => { prefs.set("privado", x); document.body.classList.toggle("private", x); }),
+          toggle("set-notify", "Avisos de alertas", "Notificaciones del navegador cuando se cumple un precio", "Notification" in window && Notification.permission === "granted", async x => { if (x && "Notification" in window) { const p = await Notification.requestPermission(); if (p !== "granted") toast("Actívalas en los permisos del navegador.", "error"); } else toast("Se desactivan en los permisos del navegador."); this.show(); }),
+          h("div", {class: "actions gap"}, button("Borrar ajustes de este navegador", "btn ghost small", () => modal("Borrar ajustes", (body, m) => body.append(h("p", null, "Se borrarán tu lista, tus alertas y la posición de las ventanas. Tu cuenta de Wallbit no cambia."), h("div", {class: "actions gap"}, button("Borrar", "btn sell", () => { for (const k of Object.keys(localStorage)) if (k.startsWith("pl:")) localStorage.removeItem(k); location.reload(); }), button("Cancelar", "btn ghost", () => m.close()))))))),
+        panel("Qué puede hacer Proofline", h("ul", {class: "checks"}, [[1, "Leer saldos, inversiones y movimientos"], [1, "Consultar precios oficiales y comisiones"], [1, "Comprobar que una compra apareció en tu historial"], [0, "Mover dinero o comprar sin que lo confirmes"], [0, "Guardar tu clave en internet"]].map(([y, t]) => h("li", {class: y ? "ok" : "bad"}, icon(y ? "check" : "cross", 15), y ? t : "No puede: " + t.toLowerCase()))), h("p", {class: "hint"}, WEB ? "Tu clave queda en esta pestaña y se borra al cerrarla. Viaja cifrada a Proofline solo para consultar Wallbit; no se guarda ni se registra." : "Tu clave queda en este equipo."))),
+      panel("Datos y avisos legales", h("ul", {class: "rows"}, src.map(([n, d, u]) => h("li", null, h("span", null, h("b", null, n), h("small", {class: "mute"}, " " + d)), h("a", {href: u, target: "_blank", rel: "noopener noreferrer"}, "Abrir")))), h("p", {class: "hint"}, "Respuesta de Proofline: ", h("b", {id: "lat"}, (link.latency ?? "—") + " ms"), ". Gráficos con ", h("a", {href: "https://www.tradingview.com/", target: "_blank", rel: "noopener noreferrer"}, "Lightweight Charts de TradingView"), "."), h("details", null, h("summary", null, "Aviso legal"), h("p", {class: "hint"}, "Proofline es un proyecto independiente y no pertenece a Wallbit. La información es general y no es una recomendación personal. Toda inversión puede perder valor."))));
+    usage();
   },
 };
+async function usage() {
+  let u; try { u = await api("/api/w/consumo"); } catch { return; }
+  const el = $("use-state"); if (!el) return;
+  const left = Math.max(u.pausa_s, pause.left());
+  el.className = "state " + (left ? "bad" : "ok"); el.textContent = left ? "En pausa" : "Disponible";
+  $("use-bar").style.width = Math.min(100, u.minuto / u.tope * 100) + "%";
+  $("use-text").textContent = left ? `Wallbit pidió esperar ${Math.ceil(left / 60)} min.` : `${u.minuto} de ${u.tope} en el último minuto`;
+}
 async function disconnect() {
-  if (WEB) { key.set(""); state.account = null; emit("account"); toast("Cuenta desconectada.", "ok"); return; }
-  await attempt(async () => { await api("/api/disconnect", {}); await loadAccount(true); toast("Cuenta desconectada.", "ok"); });
+  if (WEB) { key.set(""); dropAccount(); emit("account"); toast("Cuenta desconectada.", "ok"); return; }
+  await attempt(async () => { await api("/api/disconnect", {}); dropAccount(); await loadAccount(true); emit("account"); toast("Cuenta desconectada.", "ok"); });
 }

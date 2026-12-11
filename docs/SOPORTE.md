@@ -19,3 +19,10 @@ Prioridad de incidentes internos
 4. Corregir, añadir una prueba de regresión y comprobar el remedio con fondos ficticios.
 
 En la edición instalada, los ejecutables viven en la carpeta Programs/Proofline de LocalAppData. Para retirar el programa, ciérralo y elimina el ejecutable y sus accesos del menú Inicio. La carpeta Proofline de LocalAppData contiene los datos de la edición instalada. Si quieres retirarlos también, respalda las exportaciones y desvincula la cuenta primero.
+
+## Estado y límites conocidos
+
+- La primera compra con dinero real de principio a fin sigue pendiente de validar.
+- En la web, la SEC rechaza a los servidores en la nube: los informes se abren con un enlace.
+- Las alertas funcionan mientras Proofline está abierto.
+- El modelo estima riesgo, no dirección. Toda inversión puede perder valor y el pasado no garantiza el futuro.

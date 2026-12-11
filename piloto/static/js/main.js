@@ -1,5 +1,5 @@
 // Arranque: navegación, cinta de precios, reloj de la bolsa y conexión.
-import {$, h, api, button, delta, emit, fmt, icon, key, link, loadAccount, on, poll, quotes, retryFailed, select, startPolling, state, toast, track, WEB, FIXED} from "./core.js";
+import {$, h, api, button, delta, dropAccount, emit, fmt, icon, key, link, loadAccount, prefs, on, poll, quotes, retryFailed, select, startPolling, state, toast, track, WEB, FIXED} from "./core.js";
 import * as terminal from "./terminal.js";
 import {market, multi, portfolio, agent, lab, calendar, account} from "./views.js";
 import {checkAlerts, TOOLS} from "./herramientas.js";
@@ -25,7 +25,9 @@ function view(name) {
 }
 
 // ---------- barra lateral ----------
-$("rail").append(...Object.entries(VIEWS).map(([k, [t, i]]) => h("button", {type: "button", class: "rail-btn", data: {view: k}, onclick: () => view(k)}, icon(i, 21), h("span", null, t))));
+const railBtn = ([k, [t, i]]) => h("button", {type: "button", class: "rail-btn", data: {view: k}, onclick: () => view(k)}, icon(i, 22), h("span", null, t));
+$("rail").append(...Object.entries(VIEWS).filter(([k]) => k !== "conexion").map(railBtn));
+$("rail-end").append(railBtn(["conexion", VIEWS.conexion]));
 toolbar($("toolbar-list"), TOOLS);
 $("help").append(icon("help", 20)); $("help").addEventListener("click", help);
 // En el teléfono, lo que no cabe abajo va en «Más».
@@ -88,6 +90,7 @@ $("connect-form").addEventListener("submit", async e => {
   const input = $("connect-key"), value = input.value.trim(), b = $("connect-go"); input.value = "";
   b.disabled = true; b.textContent = "Comprobando…";
   try {
+    dropAccount();
     if (WEB) { key.set(value); state.account = await api("/api/w/cuenta"); state.accountError = ""; state.linked = true; emit("account"); }
     else { await api("/api/connect", {key: value}); await loadAccount(true); }
     $("connect").close(); toast("Wallbit conectado.", "ok");
@@ -127,7 +130,8 @@ await session();
 view(location.hash.slice(1) || "terminal");
 startPolling();
 loadAccount(true);
-setInterval(session, 60000); setInterval(clock, 15000); setInterval(() => !document.hidden && loadAccount(true), 300000);
+setInterval(session, 60000); setInterval(clock, 15000); setInterval(() => !document.hidden && prefs.get("auto", true) && state.account && loadAccount(true), 300000);
+document.body.classList.toggle("private", prefs.get("privado", false));
 nextEvent(); setInterval(nextEvent, 600000);
 restore();
 document.body.classList.add("ready");

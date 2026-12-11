@@ -6,9 +6,13 @@ documenta claves de idempotencia, así que repetir un POST podría comprar dos v
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import re
+import tempfile
 import time
+from collections import deque
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -36,6 +40,26 @@ HINTS = {
 
 # Pausa que pidió Wallbit, por servidor. Insistir durante la pausa la alarga, así que nadie consulta hasta que termine.
 _paused: dict[str, float] = {}
+_recent: dict[str, deque] = {}
+PER_MINUTE = 40  # tope propio por servidor: Wallbit no publica el suyo
+_PAUSE_FILE = Path(tempfile.gettempdir()) / "proofline-pausa.json"
+
+
+def _recall(base: str) -> None:
+    """Un reinicio no borra la pausa que pidió Wallbit."""
+    if base not in _paused:
+        _paused[base] = 0.0
+        try:
+            _paused[base] = min(float(json.loads(_PAUSE_FILE.read_text())[base]), time.time() + 7200)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+
+def usage(base: str) -> dict:
+    """Consultas del último minuto y pausa vigente, sin llamar a Wallbit."""
+    _recall(base)
+    now = time.time()
+    return {"minuto": sum(now - t < 60 for t in _recent.get(base, ())), "tope": PER_MINUTE, "pausa_s": max(0, math.ceil(_paused[base] - now))}
 
 
 def _message(resp: httpx.Response, api_key: str, base_url: str) -> str:
@@ -73,18 +97,38 @@ class Wallbit:
         await self._http.aclose()
 
     def _check_pause(self) -> None:
-        left = _paused.get(self._base_url, 0) - time.monotonic()
+        _recall(self._base_url)
+        left = _paused[self._base_url] - time.time()
         if left > 0:
             raise WallbitError(f"Wallbit pidió una pausa por demasiadas consultas. Vuelve en {max(1, math.ceil(left / 60))} min.", 429)
 
     def _pause(self, resp: httpx.Response) -> None:
         raw = resp.headers.get("retry-after", "")
-        _paused[self._base_url] = time.monotonic() + (min(max(int(raw), 5), 7200) if raw.isdigit() else 60)
+        _paused[self._base_url] = time.time() + (min(max(int(raw), 5), 7200) if raw.isdigit() else 60)
+        if self._base_url.endswith("wallbit.io"):
+            try:
+                _PAUSE_FILE.write_text(json.dumps({self._base_url: _paused[self._base_url]}))
+            except OSError:
+                pass
+
+    async def _pace(self) -> None:
+        """Reparte las lecturas: hasta PER_MINUTE por minuto. Si el cupo se llena, espera unos segundos o avisa."""
+        if not self._base_url.endswith("wallbit.io"):
+            return  # servidores de prueba
+        times = _recent.setdefault(self._base_url, deque(maxlen=PER_MINUTE))
+        for _ in range(16):
+            now = time.time()
+            if len(times) < PER_MINUTE or now - times[0] > 60:
+                times.append(now)
+                return
+            await asyncio.sleep(0.5)
+        raise WallbitError("Hay muchas consultas a la vez. Vuelve a intentarlo en un minuto.", 429)
 
     async def _read(self, method: str, path: str, **kw: Any) -> Any:
         last: Exception | None = None
         for attempt in range(3):
             self._check_pause()
+            await self._pace()
             try:
                 resp = await self._http.request(method, PREFIX + path, **kw)
             except httpx.HTTPError as exc:
