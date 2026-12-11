@@ -256,6 +256,14 @@ def test_ia_no_puede_exceder_el_monto():
     assert v.approved and v.total <= 40
 
 
+@pytest.mark.parametrize("monto", [5, 6])
+def test_cuenta_pequena_puede_invertir(monto):
+    v = review(mandate={"amount": monto, "max_loss_pct": 4, "allow_funding": True}, decision={"simbolo": "SPY", "fraccion": 1},
+               symbols=("SPY",), hard_cap=100, invest_cash=0, checking=6, wallbit_price=500, second_price=500, fee=(0.004, 0),
+               already_bought=False)
+    assert v.approved and 1 <= v.funding <= 6 and v.total + v.fee_usd <= v.funding and v.probe >= 1 and v.main >= 1
+
+
 def test_calendario(monkeypatch):
     monkeypatch.undo()
     ny = lambda *a: datetime(*a, tzinfo=market.NY)

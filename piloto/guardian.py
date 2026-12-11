@@ -54,8 +54,9 @@ def review(*, mandate: dict, decision: dict, symbols: tuple[str, ...], hard_cap:
 
     target = cents(mandate["amount"] * min(1.0, max(0.0, decision["fraccion"])))
     if target * 1.02 > invest_cash and mandate.get("allow_funding"):
-        need = max(10.0, cents(target * 1.02 - invest_cash) + 0.01)
-        if need <= checking:
+        # 1 USD es el mínimo de la API; si no alcanza, pasa lo que haya y reduce la compra.
+        need = min(cents(checking), max(1.0, cents(target * 1.02 - invest_cash) + 0.01))
+        if need >= 1:
             v.funding = cents(need)
     total = cents(min(target, (invest_cash + v.funding) * 0.98))
     ok &= v.check(total >= 2 * MIN_ORDER,
