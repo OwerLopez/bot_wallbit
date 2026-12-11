@@ -41,8 +41,8 @@ class Verdict:
 
 
 def validate_mandate(m: dict, hard_cap: float) -> str | None:
-    if not (2 <= m["amount"] <= hard_cap):
-        return f"El monto debe estar entre $2 y tu tope de ${hard_cap:g}."
+    if not (1 <= m["amount"] <= hard_cap):
+        return f"El monto debe estar entre $1 y tu tope de ${hard_cap:g}."
     if not (1 <= m["max_loss_pct"] <= 10):
         return "La pérdida máxima debe estar entre 1% y 10%."
     return None
@@ -76,7 +76,7 @@ def review(*, mandate: dict, decision: dict, symbols: tuple[str, ...], hard_cap:
         if need >= 1:
             v.funding = float(need)
     total = min(total, down((cash + dec(v.funding) - reserve) / (1 + pct)))
-    enough = total >= 2 * MIN_ORDER
+    enough = total >= MIN_ORDER
     ok &= v.check(enough, f"Monto a invertir: ${total:.2f}" if enough else
                   f"Saldo insuficiente: ${invest_cash:.2f} en inversión y ${checking:.2f} en cuenta")
     if enough:

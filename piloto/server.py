@@ -107,10 +107,13 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None, *, demo:
 
     async def refresher() -> None:
         while True:
-            await asyncio.sleep(60)  # la API permite 10 000 solicitudes al día
+            # cada minuto si hay una operación pendiente; si no, cada cinco: cuida el cupo de Wallbit
+            for _ in range(5):
+                await asyncio.sleep(60)
+                if any(e.j.open_intents() for e in engines.values()):
+                    break
             for e in tuple(engines.values()):
-                if e is sim or e is real:
-                    await e.background()
+                await e.background()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
