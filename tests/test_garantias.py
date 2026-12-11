@@ -17,6 +17,7 @@ from piloto.guardian import fee_for, review
 from piloto.journal import Duplicate, Journal
 from piloto.server import create_app
 from piloto.sim import SimBroker
+from piloto.wallbit import Wallbit, WallbitError
 
 
 def run(coro):
@@ -334,6 +335,25 @@ def test_la_clave_nunca_sale_por_la_web(web, tmp_path):
     assert "wlb_secreta" not in repr(web.app.state.engines["real"].cfg)
     r = web.post("/api/connect", json={"key": "corta"})
     assert r.status_code == 422 and "corta" not in r.text
+
+
+def test_error_wallbit_oculta_credenciales_reflejadas():
+    async def go():
+        key = "credencial-de-prueba-con-formato-distinto"
+        transport = httpx.MockTransport(
+            lambda _: httpx.Response(403, json={"message": f"Token {key} rechazado. Otro wlb_valor_privado"})
+        )
+        api = Wallbit(key, "https://x.test", transport)
+        try:
+            for run in (api.checking, lambda: api.create_trade("SPY", "BUY", amount=10)):
+                with pytest.raises(WallbitError) as outcome:
+                    await run()
+                assert key not in str(outcome.value)
+                assert "wlb_valor_privado" not in str(outcome.value)
+                assert "[clave oculta]" in str(outcome.value)
+        finally:
+            await api.close()
+    asyncio.run(go())
 
 
 def test_csv_neutraliza_formulas(web):

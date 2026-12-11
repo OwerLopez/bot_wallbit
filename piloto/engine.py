@@ -501,6 +501,7 @@ class Engine:
             self.j.log("diferencia", f"Salieron {gone:.6f} acciones de {symbol}. Importe estimado: ${gone * price:.2f}.")
 
     async def _hold(self) -> None:
+        await self.refresh_account()
         m, symbol = self.j.get("mandate"), self.j.get("plan")["ticket"]["simbolo"]
         mid, limit, breaches = m["id"], m["max_loss_pct"], 0
         self.set("INVERTIDO", f"Inversión en {symbol}. Vigilando tu límite de pérdida.")
@@ -511,6 +512,7 @@ class Engine:
                 await self._external_moves(mid, symbol, price)
                 if self.holding_shares() <= EPS:
                     self.position = {}
+                    await self.refresh_account()
                     return self._finish("La posición se vendió fuera de Proofline. El importe es estimado.")
                 shares, (_, cost) = self.holding_shares(), self._cost(mid)
                 pnl = (shares * price / cost - 1) * 100 if cost else 0.0
@@ -561,6 +563,7 @@ class Engine:
             r = await self.ex.order(m["id"], "exit", symbol, "SELL", shares=shares, price=price)
         if r["state"] == "FILLED":
             self.position = {}
+            await self.refresh_account()
             self._finish(f"Posición vendida. {reason}.")
         else:
             self._finish(f"La venta quedó {r['state']}: {r['result'].get('error') or 'sin detalle'}. Termina de vender en la app.", "ERROR")

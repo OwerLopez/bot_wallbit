@@ -1,0 +1,8 @@
+fastapi==0.167.0
+uvicorn==0.56.0
+httpx==0.29.0
+anthropic==2.20.0
+tzdata==2026.6
+pytest==9.2.0
+mcp==2.3.0
+keyring==25.7.0

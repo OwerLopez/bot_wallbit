@@ -1,4 +1,4 @@
-"""Uso: python -m piloto [conectar | revisar | panel | mcp | validar]"""
+"""Uso: python -m piloto [conectar | revisar | panel | demo | mcp | validar | --version]"""
 from __future__ import annotations
 
 import asyncio
@@ -11,6 +11,7 @@ from .config import ENV_FILE, Config, vault_set
 
 
 def _save(values: dict[str, str]) -> None:
+    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
     lines = ENV_FILE.read_text(encoding="utf-8-sig").splitlines() if ENV_FILE.exists() else []
     out = [line for line in lines if line.split("=", 1)[0].strip() not in values]
     out += [f"{k}={v}" for k, v in values.items()]
@@ -37,26 +38,38 @@ def connect() -> None:
     panel()
 
 
-def panel() -> None:
+def panel(demo: bool = False) -> None:
     import socket
     import threading
     import webbrowser
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
 
     import uvicorn
 
+    from .engine import Engine
     from .server import create_app
     # Un solo Proofline a la vez: dos procesos con el mismo mandato podrían comprar dos veces.
-    lock = socket.socket()
-    try:
-        lock.bind(("127.0.0.1", 8764))
-        lock.listen()
-    except OSError:
-        sys.exit("Proofline ya está abierto en http://127.0.0.1:8765")
-    url = "http://127.0.0.1:8765"
-    print(f"\nPanel abierto en {url}. Deja esta ventana abierta.")
-    if not os.environ.get("PILOTO_NO_BROWSER"):
-        threading.Timer(1.5, webbrowser.open, (url,)).start()
-    uvicorn.run(create_app(), host="127.0.0.1", port=8765, log_level="warning", server_header=False)
+    port, lock_port = (8766, 8767) if demo else (8765, 8764)
+    url = f"http://127.0.0.1:{port}"
+    with socket.socket() as lock:
+        try:
+            lock.bind(("127.0.0.1", lock_port))
+            lock.listen()
+        except OSError:
+            sys.exit(f"Proofline ya está abierto en {url}")
+        print(f"\nPanel abierto en {url}. Deja esta ventana abierta.")
+        if not os.environ.get("PILOTO_NO_BROWSER"):
+            threading.Timer(1.5, webbrowser.open, (url,)).start()
+        if demo:
+            with TemporaryDirectory(prefix="proofline-demo-") as directory:
+                cfg = Config("", "https://api.wallbit.io", False, 100, ("SPY", "QQQ", "SGOV"),
+                             Path(directory) / "demo.db")
+                uvicorn.run(create_app(Engine(cfg), demo=True), host="127.0.0.1", port=port,
+                            log_level="warning", access_log=False, server_header=False)
+        else:
+            uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning",
+                        access_log=False, server_header=False)
 
 
 async def check(cfg: Config) -> None:
@@ -94,6 +107,10 @@ def main() -> None:
         asyncio.run(check(Config.load()))
     elif command == "panel":
         panel()
+    elif command == "demo":
+        panel(demo=True)
+    elif command == "--version":
+        print("Proofline 0.2.0")
     elif command == "validar":
         from .validar import main as validate
         asyncio.run(validate())

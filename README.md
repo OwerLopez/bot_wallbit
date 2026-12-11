@@ -1,100 +1,56 @@
-# Proofline para Wallbit
+# Proofline
 
-[![pruebas](https://github.com/OwerLopez/bot_wallbit/actions/workflows/pruebas.yml/badge.svg)](https://github.com/OwerLopez/bot_wallbit/actions/workflows/pruebas.yml)
+[![Pruebas](https://github.com/OwerLopez/bot_wallbit/actions/workflows/pruebas.yml/badge.svg)](https://github.com/OwerLopez/bot_wallbit/actions/workflows/pruebas.yml) [![Seguridad](https://github.com/OwerLopez/bot_wallbit/actions/workflows/seguridad.yml/badge.svg)](https://github.com/OwerLopez/bot_wallbit/actions/workflows/seguridad.yml)
 
-Dices cuánto quieres invertir y cuánto aceptas perder. Proofline analiza el mercado, compra con dinero real a través de la [API pública de Wallbit](https://developer.wallbit.io/docs), **demuestra que la compra se ejecutó** y vigila tu límite de pérdida.
+Panel local para simular una inversión, revisar cuánto costaría y contrastar la ejecución con Wallbit. Proyecto independiente. Los resultados históricos y simulados no garantizan rentabilidad.
 
-> Proyecto independiente, no es un producto oficial de Wallbit. No es asesoría financiera: invertir implica riesgo de pérdida y nada aquí garantiza ganancias.
+## Panel
 
-## Cómo funciona
+![Dashboard de Proofline ejecutado en Chromium, con cotizaciones públicas y fondos ficticios](docs/capturas/dashboard.png)
 
-```mermaid
-flowchart LR
-  M[Tu mandato] --> C[Comité IA<br/>a favor · en contra · gestor]
-  C --> G{Guardián<br/>reglas fijas}
-  G -- rechaza --> X[No invierte]
-  G -- aprueba --> P[Compra de prueba<br/>unos 5 USD]
-  P --> V1{¿Confirmada?}
-  V1 -- sí --> B[Compra principal]
-  V1 -- dudosa --> R[Concilia, nunca reenvía]
-  B --> V[Recibo verificable]
-  V --> H[Vigila el límite de pérdida]
-```
+Las capturas se obtuvieron ejecutando el panel. La cartera, los saldos y las operaciones de las imágenes son ficticios. [Portada](docs/capturas/portada.png) · [Vista móvil](docs/capturas/movil.png) · [Evidencia de una operación simulada](docs/capturas/evidencia.png) · [PDF de ejemplo](docs/recibo-simulacion.pdf)
 
-- **La IA propone, el código dispone.** El comité nunca ve tu clave ni puede enviar órdenes. El guardián comprueba monto, lista de activos, saldo, precio y comisión.
-- **Evita compras duplicadas.** La base de datos admite una sola orden pendiente y un solo envío por etapa, también entre procesos. Si se pierde la respuesta, busca la orden en tu historial en lugar de repetirla.
-- **Prueba antes de arriesgar.** Primero compra unos 5 USD y, solo si Wallbit lo confirma, invierte el resto.
-- **Apruebas un plan concreto.** Vale 2 minutos. Si cambia el precio, la comisión o el saldo, no compra y pide confirmar de nuevo.
-- **Recibo con evidencia.** Compara activo, lado, importe, acciones y efectivo con Wallbit. Si algo no cuadra o hay dos transacciones posibles, queda en revisión y nunca como confirmado. La cadena SHA-256 solo controla la integridad local.
-- **Monto = tope.** El mandato incluye la comisión: nunca se planea gastar más.
-- **Solo vende lo que compró.** Las acciones que ya tenías no se tocan.
+- **Simula.** Elige el presupuesto, el umbral y uno de cuatro escenarios, incluido un corte después de enviar.
+- **Revisa.** El plan muestra activo, precio de referencia, desembolso, comisión y vencimiento. El estimador muestra el costo en USD y en PEN cuando hay tipo de cambio.
+- **Opera.** En simulación las operaciones son ficticias. En modo guiado, el usuario opera en la app de Wallbit y puede seguir en Proofline la evidencia disponible. La ejecución directa requiere permiso `trade`, configuración local y confirmación de un plan vigente. [Permisos de la API](https://developer.wallbit.io/docs/api-reference/authentication)
+- **Verifica.** Consulta la evidencia de cada orden, las discrepancias y la última cotización. El sello se traza con la huella de la bitácora incluida en el recibo. Guarda un PDF con el diálogo de impresión o descarga las operaciones como CSV.
 
-## Vincular tu cuenta
+## Empezar en Windows
 
-Necesitas Python 3.11+, la verificación de inversión (KYC) completa y un plan **Pro o Max**: Wallbit no permite claves con permiso `trade` en el plan Classic. Con una clave solo `read` funciona el **modo guiado**: Proofline te dice qué comprar, tú lo confirmas en la app de Wallbit y él verifica la compra y vigila tu límite de pérdida.
+Python 3.12 es la versión verificada en CI. Para probar una sesión aislada, inicia la demostración:
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python -m piloto conectar
+.venv\Scripts\python -m pip install --require-hashes -r requirements.txt
+.venv\Scripts\python -m piloto demo
 ```
 
-1. Crea la clave en [developer.wallbit.io/dashboard](https://developer.wallbit.io/dashboard) → **Agents** → **Create agent**, con permisos `read` y `trade`. No hace falta `Wallsync`.
-2. Pégala cuando `conectar` la pida. Se guarda en el almacén seguro de tu sistema, no en archivos. El panel se abre solo.
-3. Abre <http://127.0.0.1:8765>, escribe tu mandato y pulsa **Analizar sin invertir**.
-4. Con clave `read`, pulsa **Guiarme para invertir**. Con `trade`, escribe `INVERTIR` y pulsa **Activar Proofline**.
+La demostración abre `http://127.0.0.1:8766` con almacenamiento temporal, conexión a Wallbit bloqueada y fondos ficticios. Puede consultar cotizaciones públicas. La mesa se abre desde **Operar**. Para volver a la edición local persistente y conectar una clave `read` desde el panel, ejecuta `.venv\Scripts\python -m piloto panel` y abre `http://127.0.0.1:8765`. Para recoger cambios de esta versión, reinicia una instancia antigua una vez resueltas sus órdenes pendientes.
 
-Después: `python -m piloto panel` abre el panel y `python -m piloto revisar` comprueba conexión y saldo sin operar.
+El instalador por usuario se compila con:
 
-La clave es la misma que usa [wallbit-cli](https://github.com/cuevaio/wallbit-cli): Proofline también acepta `WALLBIT_API_KEY_FILE`. El CLI cubre todas las operaciones de la API; Proofline añade la decisión, el control de riesgo y la verificación.
-
-Para que decida el comité con Claude, añade `ANTHROPIC_API_KEY` al `.env`. Sin ella deciden reglas fijas, y el panel lo indica.
-
-## Usarlo desde otra IA (MCP)
-
-Con el panel abierto, cualquier cliente MCP puede consultar, analizar, pedir el recibo o detener a Proofline:
-
-```json
-{"mcpServers": {"proofline": {"command": "C:\\ruta\\al\\repo\\.venv\\Scripts\\python.exe", "args": ["-m", "piloto", "mcp"], "cwd": "C:\\ruta\\al\\repo"}}}
+```powershell
+.venv\Scripts\python -m pip install pyinstaller==6.22.3
+.\windows\build.ps1
 ```
 
-El MCP oficial de Wallbit deja que la IA cree órdenes directamente. El de Proofline, a propósito, **no puede mover dinero**: invertir lo confirma siempre la persona en el panel.
+Abre `dist/Proofline-Instalador.exe`. Crea accesos a Proofline y a la demostración en el menú Inicio y conserva los datos separados del ejecutable. El archivo SHA-256 acompaña al instalador. La distribución pública requiere firma, validación de seguridad independiente, beta y revisión legal y comercial.
 
-## ¿Gana dinero?
+## Verificación y pruebas
 
-No está garantizado, y lo medimos. `python -m piloto validar` prueba las reglas con unos 15 años de precios reales, decidiendo cada 20 sesiones solo con datos anteriores:
+```powershell
+.venv\Scripts\python -m pytest -q tests
+.venv\Scripts\python -m pip install --require-hashes -r requirements-browser.txt
+.venv\Scripts\python -m playwright install chromium
+.venv\Scripts\python -m pytest -q browser
+```
 
-| | Anual | Peor caída |
-|---|---|---|
-| Reglas, sin comisión | 13.6% | -34.9% |
-| Comprar y mantener SPY, sin comisión | 14.6% | -33.7% |
-| Reglas, 0.4% por operación | 7.8% | -41.2% |
-| Comprar y mantener SPY, 0.4% por operación | 14.5% | -33.7% |
+Las pruebas de navegador levantan un servidor aislado con SQLite temporal. Cubren análisis, vigencia del plan, compra simulada, evidencia, pausa, CSV, impresión, venta, rechazo, modo móvil y conexión del diálogo por teclado. Para usar Chrome ya instalado, define `PROOFLINE_BROWSER_CHANNEL=chrome` en la sesión de prueba.
 
-**Las reglas no superan a comprar y mantener SPY.** El valor de Proofline está en ejecutar sin errores, limitar el riesgo y demostrarlo. Son resultados históricos simulados, sin el límite de pérdida ni el comité de IA.
+La estrategia de reglas obtuvo **13,6 %** anualizado en el backtest sin comisión frente a **14,6 %** de SPY. Con 0,4 % por operación fueron **7,8 %** y **14,5 %**, respectivamente. El ejercicio es histórico y usa los precios publicados por Yahoo Finance. [Estudio de aportes y rebalanceo](docs/VALIDACION-APORTES.md)
 
-## Límites conocidos
+**Límites operativos.** La vigilancia local depende del proceso, de los datos y del horario de mercado. Una orden pendiente o con diferencias puede requerir revisión en Wallbit. La primera ejecución con dinero real del flujo actual sigue pendiente de validación. Las órdenes STOP se mantienen fuera del panel hasta confirmar fracciones y cancelación con el proveedor. [Evaluación de STOP](docs/ORDENES-STOP.md)
 
-- **Aún no se ha ejecutado ninguna orden real.** La conciliación se probó con fallos simulados; falta contrastarla con una operación real de Wallbit.
-- Opera en horario de la bolsa de EE. UU. Fuera de él, espera la apertura.
-- El límite de pérdida se vigila desde tu computadora: **debe quedar encendida**. No es una orden en el bróker (la API anuncia órdenes `STOP`, todavía sin integrar), así que una caída brusca puede superarlo.
-- Universo por defecto: `SPY`, `QQQ` y `SGOV`. Se cambia en `.env`.
+[Seguridad y amenazas](docs/SEGURIDAD.md) · [Privacidad](docs/PRIVACIDAD.md) · [Soporte e incidentes](docs/SOPORTE.md) · [Integración con Wallbit](docs/APORTE_WALLBIT.md)
 
-## Estructura
-
-| Archivo | Función |
-|---|---|
-| [wallbit.py](piloto/wallbit.py) | Cliente de la API: reintenta lecturas, nunca escrituras |
-| [guardian.py](piloto/guardian.py) | Control de riesgo determinista |
-| [executor.py](piloto/executor.py) | Envío único y conciliación |
-| [engine.py](piloto/engine.py) | Ciclo autónomo y recuperación tras reinicio |
-| [committee.py](piloto/committee.py) | Comité con Claude y reglas de respaldo |
-| [market.py](piloto/market.py) | Calendario bursátil y señales |
-| [journal.py](piloto/journal.py) | Bitácora encadenada |
-| [mcp_server.py](piloto/mcp_server.py) | Herramientas MCP de solo consulta y freno |
-| [sim.py](piloto/sim.py) | Bróker de simulación con precios reales (API lista; falta su pantalla) |
-| [server.py](piloto/server.py) | Panel local y sus controles de seguridad |
-
-Pruebas: `.venv\Scripts\python -m pytest`. Usan un Wallbit simulado solo para provocar fallos; el agente siempre habla con la API real.
-
-Lo que aporta a Wallbit: [docs/APORTE_WALLBIT.md](docs/APORTE_WALLBIT.md).
+Para clientes MCP, inicia el panel y usa `python -m piloto mcp`. El servidor MCP ofrece consulta, análisis, recibos y freno.

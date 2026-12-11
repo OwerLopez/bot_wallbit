@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Proofline"
+        if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent)
 ENV_FILE = ROOT / ".env"
 OFFICIAL_HOST = "api.wallbit.io"
 VAULT = ("Proofline", "wallbit")  # entrada en el almacén seguro del sistema
@@ -87,6 +89,8 @@ class Config:
 
     @classmethod
     def load(cls) -> "Config":
+        if getattr(sys, "frozen", False):
+            ROOT.mkdir(parents=True, exist_ok=True)
         load_env()
         symbols = tuple(s.strip().upper() for s in os.environ.get("PILOTO_SYMBOLS", "SPY,QQQ,SGOV").split(",") if s.strip())
         key, source = find_key()

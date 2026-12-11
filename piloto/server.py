@@ -93,7 +93,7 @@ def _cell(value) -> str:
     return "'" + text if text and text[0] in "=+-@\t\r" and not isinstance(value, (int, float)) else text
 
 
-def create_app(engine: Engine | None = None, sim: Engine | None = None) -> FastAPI:
+def create_app(engine: Engine | None = None, sim: Engine | None = None, *, demo: bool = False) -> FastAPI:
     real = engine or Engine(Config.load())
     if sim is None:
         journal = Journal(real.cfg.db_path.with_name(real.cfg.db_path.stem + "-simulacion.db"))
@@ -116,9 +116,11 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None) -> FastA
         bg = asyncio.create_task(refresher())
         yield
         bg.cancel()
+        await asyncio.gather(bg, return_exceptions=True)
         for e in engines.values():
             await e._cancel()
             await e.api.close()
+            e.j.db.close()
 
     app = FastAPI(title="Proofline", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.engines = engines
@@ -166,6 +168,7 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None) -> FastA
 
     def view(mode: Mode) -> dict:
         s = engines[mode].status()
+        s["demo"] = demo
         if mode == "sim":
             s["scenario"], s["scenarios"] = sim.api._s().get("scenario"), SCENARIOS
         else:
@@ -297,6 +300,8 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None) -> FastA
 
     @app.post("/api/connect", **secure)
     async def connect(c: Connect):
+        if demo:
+            raise HTTPException(403, "La demostración usa fondos ficticios y no admite claves.")
         if real.busy():
             raise HTTPException(400, "Detén Proofline antes de cambiar la conexión.")
         key = c.key.get_secret_value()
@@ -317,6 +322,8 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None) -> FastA
 
     @app.post("/api/disconnect", **secure)
     async def disconnect(_: Empty):
+        if demo:
+            raise HTTPException(403, "La demostración no tiene una cuenta vinculada.")
         if real.busy() or real.j.open_intents():
             raise HTTPException(400, "Detén Proofline y resuelve lo pendiente antes de desconectar.")
         config.vault_delete()

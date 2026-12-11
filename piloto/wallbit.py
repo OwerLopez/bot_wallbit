@@ -6,6 +6,7 @@ documenta claves de idempotencia, así que repetir un POST podría comprar dos v
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 import httpx
@@ -33,7 +34,7 @@ HINTS = {
 }
 
 
-def _message(resp: httpx.Response) -> str:
+def _message(resp: httpx.Response, api_key: str, base_url: str) -> str:
     try:
         body = resp.json()
         text = body.get("message") or body.get("error") or ""
@@ -41,12 +42,21 @@ def _message(resp: httpx.Response) -> str:
             text += " " + "; ".join(f"{k}: {', '.join(v)}" for k, v in body["errors"].items())
     except Exception:
         text = ""
+    text = str(text)
+    # Los errores del proveedor pueden repetir la credencial de la solicitud.
+    if api_key:
+        text = text.replace(api_key, "[clave oculta]")
+    text = re.sub(r"\b(?:wlb|wb)_[\w.-]+", "[clave oculta]", text, flags=re.IGNORECASE)
+    # Una URL de diagnóstico puede incluir parámetros de autenticación.
+    text = re.sub(re.escape(base_url) + r"\S*", "[URL del proveedor]", text)
     hint = HINTS.get(resp.status_code, "")
     return " ".join(x for x in (hint, text.strip()) if x) or f"Error HTTP {resp.status_code}"
 
 
 class Wallbit:
     def __init__(self, api_key: str, base_url: str, transport: httpx.AsyncBaseTransport | None = None):
+        self._api_key = api_key
+        self._base_url = base_url
         self._http = httpx.AsyncClient(
             base_url=base_url,
             headers={"X-API-Key": api_key, "Accept": "application/json"},
@@ -68,7 +78,7 @@ class Wallbit:
             else:
                 if resp.status_code < 300:
                     return resp.json()
-                last = WallbitError(_message(resp), resp.status_code)
+                last = WallbitError(_message(resp, self._api_key, self._base_url), resp.status_code)
                 if resp.status_code != 429 and resp.status_code < 500:
                     raise last
             if attempt < 2:
@@ -83,7 +93,7 @@ class Wallbit:
         except httpx.HTTPError as exc:
             raise AmbiguousWrite(f"Se perdió la respuesta ({type(exc).__name__}).") from exc
         if 400 <= resp.status_code < 500 and resp.status_code != 408:
-            raise WallbitError(_message(resp), resp.status_code)
+            raise WallbitError(_message(resp, self._api_key, self._base_url), resp.status_code)
         if resp.status_code >= 300:
             raise AmbiguousWrite(f"Wallbit respondió {resp.status_code}.")
         try:

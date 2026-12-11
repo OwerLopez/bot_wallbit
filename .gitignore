@@ -8,3 +8,5 @@ __pycache__/
 .claude/
 API.txt
 *.key
+/build/
+/dist/
