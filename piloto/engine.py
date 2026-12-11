@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import uuid
 from datetime import datetime
 
@@ -15,6 +16,15 @@ from .wallbit import Wallbit, WallbitError
 HOLD_EVERY = 30
 CONFIRMATIONS = 3        # lecturas seguidas bajo el límite, con segunda fuente
 CONFIRMATIONS_ALONE = 6  # si la segunda fuente no responde
+RETRY = 15               # segundos; se duplica hasta 5 minutos
+FATAL = {400, 401, 403, 404, 412, 422}  # reintentar no cambiaría nada
+
+
+def keep_awake(on: bool) -> None:
+    """Evita que Windows se suspenda mientras hay un mandato activo."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (1 if on else 0))
 
 
 class Engine:
@@ -27,6 +37,7 @@ class Engine:
         self.account: dict = {}
         self.position: dict = {}
         self.task: asyncio.Task | None = None
+        self.analyzing = False
 
     # ---------- consultas ----------
     def set(self, state: str, message: str) -> None:
@@ -36,14 +47,15 @@ class Engine:
 
     async def refresh_account(self) -> dict:
         if not self.cfg.api_key:
-            self.account = {"ok": False, "error": "Falta vincular tu cuenta: ejecuta «python -m piloto conectar»."}
+            self.account = {"ok": False, "status": 401,
+                            "error": "Falta vincular tu cuenta: ejecuta «python -m piloto conectar»."}
             return self.account
         try:
             checking, holdings, fee = await asyncio.gather(self.api.checking(), self.api.holdings(), self.api.fee_rate())
             self.account = {"ok": True, "checking": checking, "invest_cash": holdings.pop("USD", 0.0),
                             "holdings": holdings, "fee_pct": round(fee[0] * 100, 3)}
         except (WallbitError, KeyError, ValueError, TypeError, AttributeError) as exc:
-            self.account = {"ok": False, "error": str(exc)}
+            self.account = {"ok": False, "error": str(exc), "status": getattr(exc, "status", None)}
         return self.account
 
     async def background(self) -> None:
@@ -52,7 +64,9 @@ class Engine:
             try:
                 await self.ex.sweep()
             except WallbitError:
-                pass
+                return
+            if self.state == "REVISAR" and self._should_run() and not self.j.open_intents():
+                self._start(self._cycle)  # la duda se resolvió: continúa vigilando
 
     def status(self) -> dict:
         m = self.j.get("mandate")
@@ -94,7 +108,7 @@ class Engine:
     async def make_plan(self, mandate: dict) -> Verdict:
         acc = await self.refresh_account()
         if not acc.get("ok"):
-            raise WallbitError(acc["error"])
+            raise WallbitError(acc["error"], acc.get("status"))
         data, news = await asyncio.gather(market.snapshot(self.cfg.symbols), market.headlines())
         decision = await committee.decide(self.cfg.symbols, data, news, mandate)
         asset, fee = await asyncio.gather(self.api.asset(decision["simbolo"]), self.api.fee_rate())
@@ -117,10 +131,17 @@ class Engine:
 
     # ---------- control ----------
     def busy(self) -> bool:
-        return bool(self.task and not self.task.done())
+        return self.analyzing or bool(self.task and not self.task.done())
+
+    def _should_run(self) -> bool:
+        assisted = (self.j.get("mandate") or {}).get("assisted")
+        return bool(self.j.get("armed") and self.cfg.api_key and (self.cfg.live or assisted))
+
+    def _start(self, job) -> None:
+        self.task = asyncio.create_task(self._wrap(job))
 
     async def _cancel(self) -> None:
-        if self.busy():
+        if self.task and not self.task.done():
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
 
@@ -144,11 +165,14 @@ class Engine:
         m = self._new_mandate(**kw)
         self.j.put("armed", False)
         self.set("ANALIZANDO", "Leyendo tu cuenta y el mercado. No se envía ninguna orden.")
+        self.analyzing = True  # impide que otra acción cambie el plan a medias
         try:
             v = await self.make_plan(m)
         except WallbitError as exc:
             self.set("LISTO", str(exc))
             raise ValueError(str(exc)) from exc
+        finally:
+            self.analyzing = False
         self.set("PLAN LISTO" if v.approved else "PLAN RECHAZADO", "Análisis terminado. No se movió dinero." if v.approved
                  else "El guardián rechazó el plan: " + self._why(v))
         return self.status()
@@ -163,16 +187,15 @@ class Engine:
         self.j.put("mandate", m)
         self.j.put("armed", True)
         self.j.log("mandato", f"Activado por el usuario: ${m['amount']:.2f}, pérdida máxima {m['max_loss_pct']:g}%")
-        self.task = asyncio.create_task(self._wrap(self._cycle()))
+        self._start(self._cycle)
         return self.status()
 
     async def resume(self) -> None:
         """Al reiniciar: primero concilia lo pendiente; nunca reenvía."""
         await self.refresh_account()
-        assisted = (self.j.get("mandate") or {}).get("assisted")
-        if self.j.get("armed") and (self.cfg.live or assisted) and self.cfg.api_key:
+        if self._should_run():
             self.j.log("reinicio", "Proofline se reinició: revisa lo pendiente antes de continuar.")
-            self.task = asyncio.create_task(self._wrap(self._cycle()))
+            self._start(self._cycle)
 
     async def stop(self) -> dict:
         self.j.put("armed", False)
@@ -194,7 +217,7 @@ class Engine:
         if not market.is_open():
             raise ValueError("La bolsa está cerrada: la venta quedaría pendiente y no se puede cancelar por la API.")
         await self._cancel()
-        self.task = asyncio.create_task(self._wrap(self._exit("Venta pedida por ti")))
+        self._start(lambda: self._exit("Venta pedida por ti"))
         return self.status()
 
     def resolve(self, intent_id: str) -> dict:
@@ -209,16 +232,27 @@ class Engine:
         return self.status()
 
     # ---------- ciclo autónomo ----------
-    async def _wrap(self, coro) -> None:
+    async def _wrap(self, job) -> None:
+        """Supervisor. Repetir el ciclo es seguro: la bitácora impide reenviar una orden ya intentada."""
+        delay = RETRY
+        keep_awake(True)
         try:
-            await coro
+            while True:
+                try:
+                    return await job()
+                except WallbitError as exc:
+                    if exc.status in FATAL or not self._should_run():
+                        return self.set("ERROR", str(exc))
+                    self.set("REINTENTANDO", f"{exc} Vuelvo a probar en unos segundos; no se reenvía ninguna orden.")
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, 300)
         except NeedsReview as exc:
             self.set("REVISAR", str(exc))
-        except WallbitError as exc:
-            self.set("ERROR", str(exc))
         except Exception as exc:  # frontera del proceso: informa y se detiene sin operar
             self.j.log("error", f"Fallo interno: {type(exc).__name__}: {exc}")
             self.set("ERROR", "Fallo interno. Proofline se detuvo sin enviar más órdenes.")
+        finally:
+            keep_awake(False)
 
     async def _wait_market(self) -> None:
         while not market.is_open():

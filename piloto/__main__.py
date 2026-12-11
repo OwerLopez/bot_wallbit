@@ -1,4 +1,4 @@
-"""Uso: python -m piloto [conectar | revisar | panel | mcp]"""
+"""Uso: python -m piloto [conectar | revisar | panel | mcp | validar]"""
 from __future__ import annotations
 
 import asyncio
@@ -37,12 +37,20 @@ def connect() -> None:
 
 
 def panel() -> None:
+    import socket
     import threading
     import webbrowser
 
     import uvicorn
 
     from .server import create_app
+    # Un solo Proofline a la vez: dos procesos con el mismo mandato podrían comprar dos veces.
+    lock = socket.socket()
+    try:
+        lock.bind(("127.0.0.1", 8764))
+        lock.listen()
+    except OSError:
+        sys.exit("Proofline ya está abierto en http://127.0.0.1:8765")
     url = "http://127.0.0.1:8765"
     print(f"\nPanel abierto en {url}. Deja esta ventana abierta.")
     if not os.environ.get("PILOTO_NO_BROWSER"):
@@ -85,6 +93,9 @@ def main() -> None:
         asyncio.run(check(Config.load()))
     elif command == "panel":
         panel()
+    elif command == "validar":
+        from .validar import main as validate
+        asyncio.run(validate())
     elif command == "mcp":
         from .mcp_server import server
         server.run()

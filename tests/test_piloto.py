@@ -90,6 +90,7 @@ def offline(monkeypatch):
     monkeypatch.setattr(market, "is_open", lambda at=None: True)
     monkeypatch.setattr(committee, "credentials", lambda: False)
     monkeypatch.setattr(engine_mod, "HOLD_EVERY", 0.01)
+    monkeypatch.setattr(engine_mod, "RETRY", 0.01)
 
 
 ARGS = {"amount": 40, "max_loss_pct": 4, "allow_funding": False, "text": ""}
@@ -343,4 +344,52 @@ def test_modo_guiado_se_puede_detener_y_repetir(tmp_path):
             await until(eng, "TU TURNO")
             await eng.stop()
         assert not eng.j.open_intents()
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("status,final", [(None, "INVERTIDO"), (503, "INVERTIDO"), (403, "ERROR")])
+def test_fallo_pasajero_se_reintenta_y_el_definitivo_no(tmp_path, status, final):
+    async def go():
+        fake = FakeWallbit()
+        eng = make(fake, tmp_path)
+        plan, fails = eng.make_plan, []
+
+        async def inestable(m):
+            if len(fails) < 2:
+                fails.append(1)
+                raise WallbitError("caída", status)
+            return await plan(m)
+
+        eng.make_plan = inestable
+        await eng.arm(**ARGS)
+        await until(eng, final)
+        assert len(fake.posts) == (2 if final == "INVERTIDO" else 0)
+        await eng.stop()
+    asyncio.run(go())
+
+
+def test_analizar_no_puede_cruzarse_con_una_inversion(tmp_path):
+    async def go():
+        eng = make(FakeWallbit(), tmp_path)
+        t = asyncio.create_task(eng.analyze(**ARGS))
+        await asyncio.sleep(0)
+        with pytest.raises(ValueError):
+            await eng.arm(**ARGS)
+        await t
+    asyncio.run(go())
+
+
+def test_si_la_duda_se_resuelve_retoma_la_vigilancia(tmp_path):
+    async def go():
+        fake = FakeWallbit()
+        fake.no_shares = True  # la compra aparece, pero las acciones aún no se reflejan
+        eng = make(fake, tmp_path)
+        await eng.arm(**ARGS)
+        await until(eng, "REVISAR")
+        fake.no_shares = False
+        fake.shares["SPY"] = fake.posts[0]["amount"] / PRICE
+        await eng.background()
+        await until(eng, "INVERTIDO")
+        assert len(fake.posts) == 2  # prueba y principal, ninguna repetida
+        await eng.stop()
     asyncio.run(go())

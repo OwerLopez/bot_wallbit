@@ -1,5 +1,7 @@
 # Proofline para Wallbit
 
+[![pruebas](https://github.com/OwerLopez/bot_wallbit/actions/workflows/pruebas.yml/badge.svg)](https://github.com/OwerLopez/bot_wallbit/actions/workflows/pruebas.yml)
+
 Dices cuánto quieres invertir y cuánto aceptas perder. Proofline analiza el mercado, compra con dinero real a través de la [API pública de Wallbit](https://developer.wallbit.io/docs), **demuestra que la compra se ejecutó** y vigila tu límite de pérdida.
 
 > Proyecto independiente, no es un producto oficial de Wallbit. No es asesoría financiera: invertir implica riesgo de pérdida y nada aquí garantiza ganancias.
@@ -55,6 +57,19 @@ Con el panel abierto, cualquier cliente MCP puede consultar, analizar, pedir el 
 ```
 
 El MCP oficial de Wallbit deja que la IA cree órdenes directamente. El de Proofline, a propósito, **no puede mover dinero**: invertir lo confirma siempre la persona en el panel.
+
+## ¿Gana dinero?
+
+No está garantizado, y lo medimos. `python -m piloto validar` prueba las reglas con unos 15 años de precios reales, decidiendo cada 20 sesiones solo con datos anteriores:
+
+| | Anual | Peor caída |
+|---|---|---|
+| Reglas, sin comisión | 13.6% | -34.9% |
+| Comprar y mantener SPY, sin comisión | 14.6% | -33.7% |
+| Reglas, 0.4% por operación | 7.8% | -41.2% |
+| Comprar y mantener SPY, 0.4% por operación | 14.5% | -33.7% |
+
+**Las reglas no superan a comprar y mantener SPY.** El valor de Proofline está en ejecutar sin errores, limitar el riesgo y demostrarlo. Son resultados históricos simulados, sin el límite de pérdida ni el comité de IA.
 
 ## Límites conocidos
 
