@@ -22,6 +22,14 @@ def load_env(path: Path = ENV_FILE) -> None:
             os.environ.setdefault(key.strip(), value)
 
 
+def _key() -> str:
+    """WALLBIT_API_KEY o, igual que wallbit-cli, un archivo privado en WALLBIT_API_KEY_FILE."""
+    if key := os.environ.get("WALLBIT_API_KEY", "").strip():
+        return key
+    file = os.environ.get("WALLBIT_API_KEY_FILE", "").strip()
+    return Path(file).read_text(encoding="utf-8-sig").strip() if file and Path(file).is_file() else ""
+
+
 @dataclass(frozen=True)
 class Config:
     api_key: str
@@ -40,7 +48,7 @@ class Config:
             if s.strip()
         )
         return cls(
-            api_key=os.environ.get("WALLBIT_API_KEY", "").strip(),
+            api_key=_key(),
             base_url=os.environ.get("WALLBIT_BASE_URL", "https://api.wallbit.io").rstrip("/"),
             live=os.environ.get("PILOTO_LIVE", "0").strip() == "1",
             hard_cap=float(os.environ.get("PILOTO_HARD_CAP_USD", "100")),

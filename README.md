@@ -33,15 +33,16 @@ Necesitas Python 3.11+ y la verificación de inversión (KYC) completa en Wallbi
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m piloto conectar
-.venv\Scripts\python -m piloto panel
 ```
 
 1. Crea la clave en [developer.wallbit.io/dashboard](https://developer.wallbit.io/dashboard) → **Agents** → **Create agent**, con permisos `read` y `trade`.
-2. Pégala cuando `conectar` la pida. Se guarda solo en tu `.env`, que está excluido de git.
+2. Pégala cuando `conectar` la pida. Se guarda solo en tu `.env`, que está excluido de git. El panel se abre solo.
 3. Abre <http://127.0.0.1:8765>, escribe tu mandato y pulsa **Analizar sin invertir**.
 4. Para usar dinero real, escribe `INVERTIR` y pulsa **Activar Piloto**.
 
-`python -m piloto revisar` comprueba la conexión y el saldo sin operar.
+Después: `python -m piloto panel` abre el panel y `python -m piloto revisar` comprueba conexión y saldo sin operar.
+
+La clave es la misma que usa [wallbit-cli](https://github.com/cuevaio/wallbit-cli): Piloto también acepta `WALLBIT_API_KEY_FILE`. El CLI cubre todas las operaciones de la API; Piloto añade la decisión, el control de riesgo y la verificación.
 
 Para que decida el comité con Claude, añade `ANTHROPIC_API_KEY` al `.env`. Sin ella deciden reglas fijas, y el panel lo indica.
 

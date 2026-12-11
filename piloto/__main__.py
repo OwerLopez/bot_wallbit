@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import os
 import sys
 from dataclasses import replace
 
@@ -32,6 +33,21 @@ def connect() -> None:
     _save({"WALLBIT_API_KEY": key, "PILOTO_HARD_CAP_USD": cap, "PILOTO_LIVE": "1" if live else "0"})
     print("\nGuardado en .env, solo en esta computadora. Comprobando...\n")
     asyncio.run(check(replace(Config.load(), api_key=key, hard_cap=float(cap), live=live)))
+    panel()
+
+
+def panel() -> None:
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from .server import create_app
+    url = "http://127.0.0.1:8765"
+    print(f"\nPanel abierto en {url}. Deja esta ventana abierta.")
+    if not os.environ.get("PILOTO_NO_BROWSER"):
+        threading.Timer(1.5, webbrowser.open, (url,)).start()
+    uvicorn.run(create_app(), host="127.0.0.1", port=8765, log_level="warning")
 
 
 async def check(cfg: Config) -> None:
@@ -68,11 +84,7 @@ def main() -> None:
     elif command == "revisar":
         asyncio.run(check(Config.load()))
     elif command == "panel":
-        import uvicorn
-
-        from .server import create_app
-        print("Piloto listo. Abre http://127.0.0.1:8765")
-        uvicorn.run(create_app(), host="127.0.0.1", port=8765, log_level="warning")
+        panel()
     else:
         sys.exit(__doc__)
 

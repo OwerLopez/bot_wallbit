@@ -156,6 +156,23 @@ def test_reinicio_concilia_sin_reenviar(tmp_path):
     asyncio.run(go())
 
 
+def test_acuse_que_no_coincide_no_se_reenvia(tmp_path):
+    async def go():
+        fake = FakeWallbit()
+        eng = make(fake, tmp_path)
+        real, n = eng.api._write, []
+
+        async def raro(path, body):
+            n.append(1)
+            await real(path, body)
+            return {"data": {"symbol": "OTRO"}}
+
+        eng.api._write = raro
+        r = await eng.ex.order("m", "probe", "SPY", "BUY", amount=5.13)
+        assert r["state"] == "FILLED" and len(n) == 1
+    asyncio.run(go())
+
+
 def test_sin_acciones_no_se_da_por_ejecutada(tmp_path):
     async def go():
         fake = FakeWallbit()

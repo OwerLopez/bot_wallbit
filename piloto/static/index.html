@@ -113,7 +113,7 @@ async function act(btn, fn) {
 function gate() { $("arm").disabled = !(live && $("confirm").value.trim().toUpperCase() === "INVERTIR" && Number($("amount").value) > 0); }
 
 $("text").addEventListener("input", e => {
-  const t = e.target.value.replace(",", ".");
+  const t = e.target.value.replace(/(\d),(?=\d{3}(?!\d))/g, "$1").replace(/,(?=\d)/g, ".");
   const loss = t.match(/(\d+(?:\.\d+)?)\s*(?:%|por ?ciento)/i);
   const money = t.match(/\$\s*(\d+(?:\.\d+)?)/) || t.match(/(\d+(?:\.\d+)?)\s*(?:usd|d[oó]lar)/i);
   if (loss) $("loss").value = loss[1];

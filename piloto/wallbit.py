@@ -122,7 +122,11 @@ class Wallbit:
             raise ValueError("Indica amount o shares, no ambos")
         body: dict[str, Any] = {"symbol": symbol, "direction": side, "currency": "USD", "order_type": "MARKET"}
         body["amount" if amount is not None else "shares"] = amount if amount is not None else shares
-        return (await self._write("/trades", body)).get("data") or {}
+        reply = await self._write("/trades", body)
+        ack = reply.get("data") if isinstance(reply, dict) else None
+        if not isinstance(ack, dict) or str(ack.get("symbol", "")).upper() != symbol.upper() or ack.get("direction") != side:
+            raise AmbiguousWrite("El acuse de Wallbit no coincide con la orden enviada.")
+        return ack
 
     async def fund(self, amount: float) -> dict:
         return await self._write("/operations/internal", {
