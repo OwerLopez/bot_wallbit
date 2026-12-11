@@ -25,7 +25,7 @@ def rules(symbols: tuple[str, ...], data: dict) -> dict:
                      "Sin señales no hay forma de evaluar la tendencia.", 0.5)
     if b["sobre_media_200"] is False and b["momento_20d_pct"] < 0:
         return _rule(shelter, f"{base} está bajo su media de 200 días y cae: se prefiere refugio.",
-                     "Si el mercado rebota, se pierde parte de la subida.", 1.0)
+                     "Rinde poco: la comisión puede superar lo ganado durante semanas. Si el mercado rebota, se pierde la subida.", 1.0)
     if g and g["sobre_media_200"] and g["momento_20d_pct"] > 0 and g["volatilidad_anual_pct"] < 30:
         return _rule(growth, f"{growth} sobre su media de 200 días, {g['momento_20d_pct']}% en 20 días y volatilidad contenida.",
                      f"Está concentrado en tecnología; su volatilidad anual es {g['volatilidad_anual_pct']}%.", 1.0)

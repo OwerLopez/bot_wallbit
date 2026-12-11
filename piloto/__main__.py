@@ -1,4 +1,4 @@
-"""Uso: python -m piloto [conectar | revisar | panel]"""
+"""Uso: python -m piloto [conectar | revisar | panel | mcp]"""
 from __future__ import annotations
 
 import asyncio
@@ -20,11 +20,11 @@ def _save(values: dict[str, str]) -> None:
 def connect() -> None:
     print("Vincular tu cuenta de Wallbit")
     print("1) Entra a https://developer.wallbit.io/dashboard > Agents > Create agent")
-    print("2) Marca los permisos read y trade, y copia la clave (se muestra una sola vez)\n")
+    print("2) Marca read y, si tu plan es Pro o Max, trade. Copia la clave (se muestra una sola vez)\n")
     key = getpass.getpass("Pega aquí tu clave (no se verá en pantalla) y pulsa Enter: ").strip()
     if not key:
         sys.exit("No se guardó nada.")
-    cap = input("Tope máximo en USD que Piloto podrá invertir [100]: ").strip() or "100"
+    cap = input("Tope máximo en USD que Proofline podrá invertir [100]: ").strip() or "100"
     try:
         float(cap)
     except ValueError:
@@ -85,6 +85,9 @@ def main() -> None:
         asyncio.run(check(Config.load()))
     elif command == "panel":
         panel()
+    elif command == "mcp":
+        from .mcp_server import server
+        server.run()
     else:
         sys.exit(__doc__)
 

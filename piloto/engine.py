@@ -75,7 +75,7 @@ class Engine:
         filled = [i for i in self.j.intents(m.get("id", "-")) if i["state"] == "FILLED" and i["side"] != "FUND"]
         keys = {"transaccion_wallbit": "uuid", "estado": "tx_status", "acciones": "shares", "usd": "usd", "precio": "price",
                 "fecha": "settled", "efectivo_antes": "cash_before", "efectivo_despues": "cash_after"}
-        return {"producto": "Piloto para Wallbit", "mandato": m, "decision": (self.j.get("plan") or {}).get("decision"),
+        return {"producto": "Proofline para Wallbit", "mandato": m, "decision": (self.j.get("plan") or {}).get("decision"),
                 "operaciones": [{"tipo": i["kind"], "lado": i["side"], "simbolo": i["symbol"],
                                  **{name: i["result"].get(k) for name, k in keys.items()}} for i in filled],
                 "inversion_verificada": any(i["side"] == "BUY" for i in filled),
@@ -124,11 +124,11 @@ class Engine:
 
     def _new_mandate(self, amount: float, max_loss_pct: float, allow_funding: bool, text: str) -> dict:
         if self.busy():
-            raise ValueError("Piloto ya está trabajando. Deténlo antes de empezar otro mandato.")
+            raise ValueError("Proofline ya está trabajando. Deténlo antes de empezar otro mandato.")
         if self.j.open_intents():
             raise ValueError("Hay una operación sin confirmar. Revísala primero.")
         if self.holding_shares() > EPS:
-            raise ValueError("Piloto ya mantiene una inversión. Véndela antes de abrir otro mandato.")
+            raise ValueError("Proofline ya mantiene una inversión. Véndela antes de abrir otro mandato.")
         m = {"id": uuid.uuid4().hex[:8], "amount": round(amount, 2), "max_loss_pct": max_loss_pct,
              "allow_funding": allow_funding, "text": text[:200]}
         if error := validate_mandate(m, self.cfg.hard_cap):
@@ -164,7 +164,7 @@ class Engine:
         """Al reiniciar: primero concilia lo pendiente; nunca reenvía."""
         await self.refresh_account()
         if self.j.get("armed") and self.cfg.live and self.cfg.api_key:
-            self.j.log("reinicio", "Piloto se reinició: revisa lo pendiente antes de continuar.")
+            self.j.log("reinicio", "Proofline se reinició: revisa lo pendiente antes de continuar.")
             self.task = asyncio.create_task(self._wrap(self._cycle()))
 
     async def stop(self) -> dict:
@@ -178,7 +178,7 @@ class Engine:
         if not self.cfg.live:
             raise ValueError("El dinero real está apagado.")
         if self.holding_shares() <= EPS:
-            raise ValueError("Piloto no tiene acciones compradas.")
+            raise ValueError("Proofline no tiene acciones compradas.")
         if self.j.open_intents():
             raise ValueError("Hay una operación sin confirmar.")
         if not market.is_open():
@@ -190,7 +190,7 @@ class Engine:
     def resolve(self, intent_id: str) -> dict:
         """El usuario comprobó en la app de Wallbit que esa operación NO se ejecutó."""
         if self.busy():
-            raise ValueError("Detén Piloto antes de marcarla.")
+            raise ValueError("Detén Proofline antes de marcarla.")
         if intent_id not in {i["id"] for i in self.j.open_intents()}:
             raise ValueError("Esa operación no está pendiente.")
         self.j.set_intent(intent_id, "REJECTED", error="Marcada por el usuario como no ejecutada")
@@ -208,7 +208,7 @@ class Engine:
             self.set("ERROR", str(exc))
         except Exception as exc:  # frontera del proceso: informa y se detiene sin operar
             self.j.log("error", f"Fallo interno: {type(exc).__name__}: {exc}")
-            self.set("ERROR", "Fallo interno. Piloto se detuvo sin enviar más órdenes.")
+            self.set("ERROR", "Fallo interno. Proofline se detuvo sin enviar más órdenes.")
 
     async def _wait_market(self) -> None:
         while not market.is_open():

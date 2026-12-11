@@ -27,7 +27,7 @@ class AmbiguousWrite(Exception):
 
 HINTS = {
     401: "Clave de Wallbit inválida o vencida.",
-    403: "La clave no tiene el permiso necesario (hace falta read y trade).",
+    403: "La clave no tiene permiso para esto. Para operar hace falta el permiso trade, que Wallbit da en los planes Pro y Max.",
     412: "Wallbit exige completar la verificación (KYC) de la cuenta de inversión.",
     429: "Wallbit limitó las solicitudes; espera un momento.",
 }

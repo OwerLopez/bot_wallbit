@@ -73,5 +73,7 @@ def review(*, mandate: dict, decision: dict, symbols: tuple[str, ...], hard_cap:
         orders = 1 + (rest > 0)
         v.fee_usd = round(v.total * fee[0] + fee[1] * orders, 2)
         v.check(True, f"Comisión estimada de compra: ${v.fee_usd:.2f} ({fee[0] * 100:.2f}%)")
+        even = 2 * v.fee_usd / v.total * 100
+        v.check(True, f"Para empezar a ganar debe subir más de {even:.2f}% (comisión de compra y venta)")
     v.approved = bool(ok)
     return v

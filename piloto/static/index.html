@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Piloto para Wallbit</title>
+<title>Proofline para Wallbit</title>
 <style>
 :root{--bg:#f5f7fa;--card:#fff;--ink:#0e1726;--mute:#5b677a;--line:#e1e7ef;--blue:#0b7fe0;--ok:#0a8f5b;--bad:#c8322b;--warn:#a86400}
 @media(prefers-color-scheme:dark){:root{--bg:#0b111a;--card:#121a26;--ink:#e9eff8;--mute:#93a1b6;--line:#223044;--blue:#3db3ff;--ok:#3ecf8e;--bad:#ff7a70;--warn:#ffb84d}}
@@ -40,7 +40,7 @@ time{color:var(--mute);font-size:13px;margin-right:8px;font-variant-numeric:tabu
 <body>
 <main>
 <header>
-  <div><h1>Piloto</h1><div class="mute">Inversor autónomo y verificable para Wallbit</div></div>
+  <div><h1>Proofline</h1><div class="mute">Inversor autónomo y verificable para Wallbit</div></div>
   <div class="tags" id="tags"></div>
 </header>
 <div class="state" id="state" role="status" aria-live="polite"><b id="st"></b><span id="msg"></span></div>
@@ -60,7 +60,7 @@ time{color:var(--mute);font-size:13px;margin-right:8px;font-variant-numeric:tabu
     <div id="livebox">
       <label for="confirm">Para invertir dinero real, escribe INVERTIR</label>
       <input id="confirm" type="text" autocomplete="off">
-      <div class="row"><button class="main" id="arm" disabled>Activar Piloto</button></div>
+      <div class="row"><button class="main" id="arm" disabled>Activar Proofline</button></div>
     </div>
     <p class="mute small" id="liveoff" hidden>El dinero real está apagado. Para activarlo, ejecuta <code>python -m piloto conectar</code> y reinicia el panel.</p>
     <p class="err" id="err" role="alert"></p>
@@ -124,10 +124,10 @@ $("amount").addEventListener("input", gate); $("confirm").addEventListener("inpu
 $("analyze").onclick = e => act(e.target, () => call("/api/analyze", form()));
 $("arm").onclick = e => act(e.target, async () => { const r = await call("/api/arm", {...form(), confirm: $("confirm").value}); $("confirm").value = ""; return r; });
 $("stop").onclick = e => act(e.target, () => call("/api/stop", {}));
-$("sell").onclick = e => { if (confirm("¿Vender toda la posición de Piloto a precio de mercado?")) act(e.target, () => call("/api/sell", {})); };
+$("sell").onclick = e => { if (confirm("¿Vender toda la posición de Proofline a precio de mercado?")) act(e.target, () => call("/api/sell", {})); };
 $("receipt").onclick = async () => {
   const blob = new Blob([JSON.stringify(await call("/api/receipt"), null, 2)], {type: "application/json"});
-  const a = el("a"); a.href = URL.createObjectURL(blob); a.download = "recibo-piloto.json"; a.click(); URL.revokeObjectURL(a.href);
+  const a = el("a"); a.href = URL.createObjectURL(blob); a.download = "recibo-proofline.json"; a.click(); URL.revokeObjectURL(a.href);
 };
 
 function rows(dl, pairs) { fill(dl, ...pairs.flatMap(([k, v]) => [el("dt", k), el("dd", v)])); }
@@ -183,7 +183,7 @@ function render(s) {
   if (!$("amount").value) $("amount").placeholder = "máx. " + s.hard_cap;
   gate();
 }
-async function tick() { try { render(await call("/api/status")); } catch (e) { $("st").textContent = "SIN CONEXIÓN"; $("msg").textContent = "El panel no responde. Revisa la ventana donde se ejecuta Piloto."; $("state").className = "state bad"; } }
+async function tick() { try { render(await call("/api/status")); } catch (e) { $("st").textContent = "SIN CONEXIÓN"; $("msg").textContent = "El panel no responde. Revisa la ventana donde se ejecuta Proofline."; $("state").className = "state bad"; } }
 tick(); setInterval(tick, 3000);
 </script>
 </body>

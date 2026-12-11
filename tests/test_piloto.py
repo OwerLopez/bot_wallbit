@@ -9,8 +9,9 @@ from datetime import datetime
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from mcp import Client
 
-from piloto import committee, engine as engine_mod, market
+from piloto import committee, engine as engine_mod, market, mcp_server
 from piloto.config import Config
 from piloto.engine import Engine
 from piloto.executor import NeedsReview
@@ -299,3 +300,19 @@ def test_panel_exige_token_y_confirmacion(tmp_path):
         assert c.get("/api/status", headers=h).json()["account"]["ok"]
         assert c.post("/api/arm", headers=h, json={"amount": 10, "confirm": "no"}).status_code == 400
         assert c.get("/", headers={"Host": "malo.com"}).status_code == 400
+
+
+def test_mcp_consulta_pero_no_puede_mover_dinero(tmp_path, monkeypatch):
+    async def go():
+        fake = FakeWallbit()
+        app = create_app(make(fake, tmp_path))
+        monkeypatch.setattr(mcp_server, "transport", httpx.ASGITransport(app=app))
+        monkeypatch.setattr(mcp_server, "PANEL", "http://127.0.0.1")
+        async with Client(mcp_server.server) as c:
+            names = {t.name for t in (await c.list_tools()).tools}
+            assert names == {"estado", "analizar_inversion", "recibo_verificable", "detener"}
+            r = await c.call_tool("analizar_inversion", {"monto_usd": 40})
+            assert "PLAN LISTO" in str(r.content)
+            assert "DETENIDO" in str((await c.call_tool("detener", {})).content)
+        assert fake.posts == []
+    asyncio.run(go())

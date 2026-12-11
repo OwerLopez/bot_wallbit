@@ -103,7 +103,7 @@ class Executor:
             except WallbitError as exc:
                 self.j.log("aviso", f"No se pudo consultar: {exc}")
             if time.monotonic() >= deadline:
-                raise NeedsReview("La orden no se confirmó a tiempo. Revísala en la app de Wallbit; Piloto no la repetirá.")
+                raise NeedsReview("La orden no se confirmó a tiempo. Revísala en la app de Wallbit; Proofline no la repetirá.")
             await asyncio.sleep(self.poll)
 
     async def fund(self, mandate: str, amount: float) -> dict:

@@ -51,7 +51,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
             eng.task.cancel()
         await eng.api.close()
 
-    app = FastAPI(title="Piloto", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Proofline", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
     def auth(x_piloto_token: str = Header("")) -> None:

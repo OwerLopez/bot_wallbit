@@ -1,6 +1,6 @@
-# Piloto para Wallbit
+# Proofline para Wallbit
 
-Dices cuánto quieres invertir y cuánto aceptas perder. Piloto analiza el mercado, compra con dinero real a través de la [API pública de Wallbit](https://developer.wallbit.io/docs), **demuestra que la compra se ejecutó** y vigila tu límite de pérdida.
+Dices cuánto quieres invertir y cuánto aceptas perder. Proofline analiza el mercado, compra con dinero real a través de la [API pública de Wallbit](https://developer.wallbit.io/docs), **demuestra que la compra se ejecutó** y vigila tu límite de pérdida.
 
 > Proyecto independiente, no es un producto oficial de Wallbit. No es asesoría financiera: invertir implica riesgo de pérdida y nada aquí garantiza ganancias.
 
@@ -27,7 +27,7 @@ flowchart LR
 
 ## Vincular tu cuenta
 
-Necesitas Python 3.11+ y la verificación de inversión (KYC) completa en Wallbit.
+Necesitas Python 3.11+, la verificación de inversión (KYC) completa y un plan **Pro o Max**: Wallbit no permite claves con permiso `trade` en el plan Classic. Con una clave solo `read` puedes vincular tu saldo y analizar, sin invertir.
 
 ```powershell
 python -m venv .venv
@@ -35,16 +35,26 @@ python -m venv .venv
 .venv\Scripts\python -m piloto conectar
 ```
 
-1. Crea la clave en [developer.wallbit.io/dashboard](https://developer.wallbit.io/dashboard) → **Agents** → **Create agent**, con permisos `read` y `trade`.
+1. Crea la clave en [developer.wallbit.io/dashboard](https://developer.wallbit.io/dashboard) → **Agents** → **Create agent**, con permisos `read` y `trade`. No hace falta `Wallsync`.
 2. Pégala cuando `conectar` la pida. Se guarda solo en tu `.env`, que está excluido de git. El panel se abre solo.
 3. Abre <http://127.0.0.1:8765>, escribe tu mandato y pulsa **Analizar sin invertir**.
-4. Para usar dinero real, escribe `INVERTIR` y pulsa **Activar Piloto**.
+4. Para usar dinero real, escribe `INVERTIR` y pulsa **Activar Proofline**.
 
 Después: `python -m piloto panel` abre el panel y `python -m piloto revisar` comprueba conexión y saldo sin operar.
 
-La clave es la misma que usa [wallbit-cli](https://github.com/cuevaio/wallbit-cli): Piloto también acepta `WALLBIT_API_KEY_FILE`. El CLI cubre todas las operaciones de la API; Piloto añade la decisión, el control de riesgo y la verificación.
+La clave es la misma que usa [wallbit-cli](https://github.com/cuevaio/wallbit-cli): Proofline también acepta `WALLBIT_API_KEY_FILE`. El CLI cubre todas las operaciones de la API; Proofline añade la decisión, el control de riesgo y la verificación.
 
 Para que decida el comité con Claude, añade `ANTHROPIC_API_KEY` al `.env`. Sin ella deciden reglas fijas, y el panel lo indica.
+
+## Usarlo desde otra IA (MCP)
+
+Con el panel abierto, cualquier cliente MCP puede consultar, analizar, pedir el recibo o detener a Proofline:
+
+```json
+{"mcpServers": {"proofline": {"command": "C:\\ruta\\al\\repo\\.venv\\Scripts\\python.exe", "args": ["-m", "piloto", "mcp"], "cwd": "C:\\ruta\\al\\repo"}}}
+```
+
+El MCP oficial de Wallbit deja que la IA cree órdenes directamente. El de Proofline, a propósito, **no puede mover dinero**: invertir lo confirma siempre la persona en el panel.
 
 ## Límites conocidos
 
@@ -63,6 +73,7 @@ Para que decida el comité con Claude, añade `ANTHROPIC_API_KEY` al `.env`. Sin
 | [committee.py](piloto/committee.py) | Comité con Claude y reglas de respaldo |
 | [market.py](piloto/market.py) | Calendario bursátil y señales |
 | [journal.py](piloto/journal.py) | Bitácora encadenada |
+| [mcp_server.py](piloto/mcp_server.py) | Herramientas MCP de solo consulta y freno |
 | [server.py](piloto/server.py) | Panel local |
 
 Pruebas: `.venv\Scripts\python -m pytest`. Usan un Wallbit simulado solo para provocar fallos; el agente siempre habla con la API real.
