@@ -135,7 +135,7 @@ function rows(dl, pairs) { fill(dl, ...pairs.flatMap(([k, v]) => [el("dt", k), e
 function render(s) {
   live = s.live;
   $("st").textContent = s.state; $("msg").textContent = s.message;
-  $("state").className = "state " + (s.state === "INVERTIDO" ? "ok" : ["ERROR", "REVISAR"].includes(s.state) ? "bad" : "");
+  $("state").className = "state " + (s.state === "INVERTIDO" ? "ok" : ["ERROR", "REVISAR", "PLAN RECHAZADO"].includes(s.state) ? "bad" : "");
   $("livebox").hidden = !s.live; $("liveoff").hidden = s.live;
   fill($("tags"),
     el("span", s.account.ok ? "Wallbit vinculado" : "Wallbit sin vincular", "tag " + (s.account.ok ? "ok" : "bad")),

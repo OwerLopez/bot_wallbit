@@ -147,7 +147,7 @@ class Engine:
         except WallbitError as exc:
             self.set("LISTO", str(exc))
             raise ValueError(str(exc)) from exc
-        self.set("PLAN LISTO", "Análisis terminado. No se movió dinero." if v.approved
+        self.set("PLAN LISTO" if v.approved else "PLAN RECHAZADO", "Análisis terminado. No se movió dinero." if v.approved
                  else "El guardián rechazó el plan: " + self._why(v))
         return self.status()
 
