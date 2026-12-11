@@ -83,7 +83,7 @@ let cells = prefs.get("multi", null), count = prefs.get("multi:n", 4), multiRang
 export const multi = {
   mount(root) {
     const seg = (id, list, set) => h("div", {class: "seg", id}, list.map(([k, t]) => button(t, "", () => { set(k); this.show(); }, {"data-k": String(k)})));
-    root.append(head("Gráficos", "Vigila varios activos a la vez.", seg("multi-n", [[2, "2"], [4, "4"], [6, "6"], [9, "9"]], k => { count = k; prefs.set("multi:n", k); }), seg("multi-r", ["1D", "5D", "1M", "6M", "1A", "5A"].map(r => [r, r]), k => { multiRange = k; }), seg("multi-t", [["area", "Área"], ["velas", "Velas"]], k => { candles = k === "velas"; })), h("div", {class: "multi", id: "multi"}));
+    root.append(head("Gráficos", "Mira varios activos a la vez. Cambia cualquiera con la lupa.", seg("multi-n", [[2, "2"], [4, "4"], [6, "6"], [9, "9"]], k => { count = k; prefs.set("multi:n", k); }), seg("multi-r", ["1D", "5D", "1M", "6M", "1A", "5A"].map(r => [r, r]), k => { multiRange = k; }), seg("multi-t", [["area", "Área"], ["velas", "Velas"]], k => { candles = k === "velas"; })), h("div", {class: "multi", id: "multi"}));
   },
   show() {
     this.hide();
@@ -111,14 +111,14 @@ export const portfolio = {
   mount(root) { this.root = root; on("account", () => state.view === "cartera" && this.show()); },
   show() {
     const a = state.account, r = this.root;
-    if (!a) { r.replaceChildren(head("Tu cartera"), panel(null, state.accountError ? empty("No pudimos leer tu cuenta", state.accountError, button("Reintentar", "btn ghost", () => loadAccount())) : needAccount())); return; }
+    if (!a) { r.replaceChildren(head("Tu cartera", "Cuánto tienes, en qué está invertido y cómo se movió tu dinero."), panel(null, state.accountError ? empty("No pudimos leer tu cuenta", state.accountError, button("Reintentar", "btn ghost", () => loadAccount())) : needAccount())); return; }
     const inv = a.posiciones.reduce((x, p) => x + (p.valor || 0), 0), known = a.posiciones.filter(p => p.ganancia != null), gain = known.reduce((x, p) => x + p.ganancia, 0);
     const parts = [{name: "Cuenta corriente", value: a.corriente_usd, color: C.series[0]}, {name: "Efectivo para invertir", value: a.inversion_usd, color: C.series[2]}, ...a.posiciones.slice(0, 5).map((p, i) => ({name: p.s, value: p.valor || 0, color: C.series[[1, 3, 4, 5, 6][i]]}))];
     const rest = a.posiciones.slice(5).reduce((x, p) => x + (p.valor || 0), 0);
     if (rest) parts.push({name: "Otras", value: rest, color: C.mute});
     const live = parts.filter(p => p.value > 0), pen = a.cambio?.rate;
     const kpi = (t, v, sub) => h("div", {class: "kpi"}, h("span", null, t), h("strong", null, v), sub && h("small", null, sub));
-    r.replaceChildren(head("Tu cartera", `Datos de Wallbit, ${fmt.stamp(a.at)}.`, button([icon("refresh", 16), "Actualizar"], "btn ghost small", () => loadAccount())),
+    r.replaceChildren(head("Tu cartera", `Tu dinero y tus inversiones, leídos de Wallbit: ${fmt.stamp(a.at)}.`, button([icon("refresh", 16), "Actualizar"], "btn ghost small", () => loadAccount())),
       h("div", {class: "kpis panel"}, kpi("Patrimonio", fmt.usd(a.patrimonio_usd), pen && a.patrimonio_usd != null ? fmt.pen(a.patrimonio_usd * pen) : null), kpi("Cuenta corriente", fmt.usd(a.corriente_usd), "Lista para usar"), kpi("Para invertir", fmt.usd(a.inversion_usd), "Cuenta de inversión"), kpi("Invertido", fmt.usd(inv), `${a.posiciones.length} posiciones`), kpi("Ganancia", known.length ? fmt.usd(gain) : "—", known.length ? "Sin vender" : "Aparece con tu primera compra")),
       h("div", {class: "cols-3"}, panel("Cómo está repartido", live.length ? h("div", {class: "donut-row"}, donut(live, fmt.usd(a.patrimonio_usd), "en total"), legend(live.map(p => ({...p, extra: fmt.usd(p.value)})))) : empty("Sin saldo todavía")),
         panel("Entradas y salidas", h("div", {id: "flow"})), panel("Costos y cambio", h("dl", {class: "kv"}, [["Comisión en la app", fmt.pct(a.comision_app_pct, false)], ["Comisión por API", fmt.pct(a.comision_api_pct, false)], ["Dólar (Wallbit)", pen ? "S/ " + fmt.num(pen) : "—"], ["Tarjetas", a.tarjetas.length], ["Billeteras cripto", a.billeteras.length]].map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v)))),
@@ -233,7 +233,7 @@ async function engine() {
 let picks = ["SPY", "QQQ", "NVDA"], period = "1y", labSym = "SPY", fee = .4;
 export const lab = {
   mount(root) {
-    root.append(head("Laboratorio", "Compara activos y prueba estrategias con precios reales del pasado."),
+    root.append(head("Laboratorio", "Prueba ideas antes de invertir: mira cómo les habría ido con precios reales del pasado."),
       h("section", {class: "panel"}, h("div", {class: "panel-top"}, h("h2", null, "Comparar activos"), h("div", {class: "seg", id: "lab-period"}, [["6mo", "6 meses"], ["1y", "1 año"], ["2y", "2 años"], ["5y", "5 años"]].map(([k, t]) => h("button", {type: "button", data: {k}, onclick: () => { period = k; compare(); }}, t)))),
         h("div", {class: "picks", id: "picks"}), h("div", {id: "cmp"}, loading(5))),
       h("section", {class: "panel"}, h("div", {class: "panel-top"}, h("h2", null, "Probar estrategias"), h("form", {class: "inline", onsubmit: e => { e.preventDefault(); labSym = $("lab-sym").value.trim().toUpperCase() || "SPY"; fee = +$("lab-fee").value; strategies(); }}, h("input", {id: "lab-sym", value: labSym, maxlength: 15, "aria-label": "Símbolo"}), h("select", {id: "lab-fee", "aria-label": "Comisión"}, [["0.4", "Comisión de la app: 0.40 %"], ["0", "Comisión por API: 0 %"]].map(([v, t]) => h("option", {value: v}, t))), h("button", {class: "btn ghost"}, "Probar"))), h("div", {id: "strat"}, loading(5))),

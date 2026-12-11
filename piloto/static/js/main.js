@@ -18,6 +18,7 @@ function view(name) {
   };
   if (state.view !== name) before.hide?.();
   state.view = name;
+  $("guide").hidden = name !== "terminal" || prefs.get("guia", false);
   document.title = `${VIEWS[name][0]} · Proofline`;
   if (location.hash.slice(1) !== name) history.replaceState(null, "", "#" + name);
   const run = () => { change(); if (!mounted.has(name)) { mounted.add(name); VIEWS[name][2].mount($("view-" + name)); } VIEWS[name][2].show?.(); };
@@ -28,6 +29,7 @@ function view(name) {
 const railBtn = ([k, [t, i]]) => h("button", {type: "button", class: "rail-btn", data: {view: k}, onclick: () => view(k)}, icon(i, 22), h("span", null, t));
 $("rail").append(...Object.entries(VIEWS).filter(([k]) => k !== "conexion").map(railBtn));
 $("rail-end").append(railBtn(["conexion", VIEWS.conexion]));
+$("guide-close").addEventListener("click", () => { prefs.set("guia", true); $("guide").hidden = true; });
 toolbar($("toolbar-list"), TOOLS);
 $("help").append(icon("help", 20)); $("help").addEventListener("click", help);
 // En el teléfono, lo que no cabe abajo va en «Más».

@@ -34,6 +34,7 @@
   <div class="tape" aria-label="Mercados"><div class="tape-run" id="tape-run"></div></div>
   <p class="offline" id="offline" role="alert" hidden>Se perdió la conexión con Proofline. Reconectando…</p>
   <main id="main" tabindex="-1">
+    <p class="guide" id="guide" hidden><span>Elige un activo a la izquierda, mira su gráfico al centro y prepara tu compra a la derecha.</span><button type="button" class="btn ghost small" id="guide-close">Entendido</button></p>
     <section class="view terminal" id="view-terminal"></section>
     <section class="view" id="view-graficos" hidden></section>
     <section class="view" id="view-mercado" hidden></section>
@@ -59,12 +60,17 @@
 <dialog id="connect" class="modal" aria-labelledby="connect-title">
   <header><h2 id="connect-title">Conecta tu cuenta de Wallbit</h2><button type="button" class="win-btn" data-close aria-label="Cerrar">✕</button></header>
   <form id="connect-form" autocomplete="off">
-    <p>Crea una clave de <b>solo lectura</b> en el <a href="https://developer.wallbit.io/dashboard" target="_blank" rel="noopener noreferrer">panel de desarrolladores de Wallbit</a> y pégala aquí. Con ella Proofline puede ver tu cuenta, pero no mover tu dinero.</p>
-    <label class="field"><span>Clave de Wallbit</span><input id="connect-key" type="password" minlength="20" maxlength="300" autocomplete="off" spellcheck="false" required></label>
+    <p>Tu clave es como un permiso para mirar: Proofline ve tu saldo y tus inversiones, pero no puede mover tu dinero.</p>
+    <ol class="steps">
+      <li><b>Abre el panel de Wallbit</b><span>Entra con tu cuenta en el <a href="https://developer.wallbit.io/dashboard" target="_blank" rel="noopener noreferrer">panel de desarrolladores</a>.</span></li>
+      <li><b>Crea una clave de solo lectura</b><span>Ponle un nombre, por ejemplo «Proofline», y marca solo el permiso <b>read</b>.</span></li>
+      <li><b>Cópiala y pégala aquí</b><span>Es un texto largo, sin espacios. Se ve parecido al ejemplo.</span></li>
+    </ol>
+    <label class="field"><span>Tu clave de Wallbit</span><input id="connect-key" type="password" minlength="20" maxlength="300" autocomplete="off" spellcheck="false" placeholder="Ejemplo: wlb_a1B2c3D4e5F6g7H8…" required></label>
     <p class="hint" id="connect-where"></p>
     <p class="note bad" id="connect-error" role="alert" hidden></p>
     <button class="btn primary wide" id="connect-go">Conectar</button>
-    <p class="hint">Proofline es independiente: no es un producto de Wallbit.</p>
+    <p class="hint">No es tu contraseña de Wallbit: nunca te la pediremos. Proofline es independiente de Wallbit.</p>
   </form>
 </dialog>
 </body>
