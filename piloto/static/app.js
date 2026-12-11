@@ -7,6 +7,7 @@ const usd = new Intl.NumberFormat("es-PE", {style: "currency", currency: "USD"})
 const pen = new Intl.NumberFormat("es-PE", {style: "currency", currency: "PEN"});
 const numerals = new Intl.NumberFormat("es-PE", {maximumFractionDigits: 8});
 const times = new Intl.DateTimeFormat("es-PE", {dateStyle: "short", timeStyle: "short", timeZone: "America/Lima"});
+const chartDates = new Intl.DateTimeFormat("es-PE", {day: "numeric", month: "short", timeZone: "UTC"});
 const names = {probe: "Compra de prueba", main: "Compra principal", exit: "Venta", fund: "Traspaso", manual: "Compra en Wallbit", manual_exit: "Venta externa"};
 const states = {SENDING: "Enviando", ACCEPTED: "Aceptada", WAITING: "En espera", PARTIAL: "Parcial", UNKNOWN: "Por conciliar", DIVERGENT: "Con diferencias", FILLED: "Ejecutada", REJECTED: "Rechazada", CANCELLED: "Cancelada", EXPIRED: "Vencida"};
 const alertStates = ["ERROR", "REVISAR", "PLAN RECHAZADO", "CONFIRMAR DE NUEVO", "VIGILANCIA INTERRUMPIDA", "VENDE AHORA"];
@@ -179,13 +180,16 @@ function overview(s) {
   text("metric-value-note", !a.ok ? "Cuenta sin datos" : quoted.length < positions.length ? quoted.length + " de " + positions.length + " posiciones con precio" : counted + " · estimación");
   text("metric-orders", ops);
   text("metric-reserved", ops ? money(s.reserved) + " de nominal pendiente" : "Sin pendientes");
-  rows($("desk-details"), [["Activo del plan", s.plan?.ticket?.simbolo || "Por definir"], ["Presupuesto", money(s.mandate?.amount)],
-    ["Desembolso del plan", money(s.plan?.ticket?.desembolso)], ["Umbral", pct(s.mandate?.max_loss_pct)], ["Pendientes", ops]]);
   const news = s.plan?.titulares || [];
   changed("news", news, () => {
     $("news-list").replaceChildren(...news.map(title => element("li", title)));
     show("desk-news", Boolean(news.length));
   });
+}
+function connectionBadge(s) {
+  const control = $("connect-open");
+  control.dataset.linked = String(Boolean(s.linked && s.account?.ok));
+  text("connect-label", s.demo ? "Demostración local" : s.linked && s.account?.ok ? "Wallbit conectado" : "Conectar Wallbit");
 }
 function render(s) {
   if (s.mode !== mode) return;
@@ -196,15 +200,19 @@ function render(s) {
   const w = s.watch || {};
   text("engine-state", s.state);
   text("engine-message", s.message);
+  $("engine-message").title = s.message || "";
   $("engine-status").dataset.tone = alertStates.includes(s.state) ? "error" : s.state === "INVERTIDO" ? "ok" : s.paused ? "warn" : "";
   $("amount").max = s.hard_cap || 100;
   text("market-session", mode === "sim" ? "Sesión simulada" : s.market_open ? "Bolsa abierta" : "Bolsa cerrada");
+  $("market-session").closest(".sidebar-session").dataset.open = String(Boolean(s.market_open && mode === "real"));
+  text("session-caption", mode === "sim" ? "Horario de la práctica" : "Ventana de Nueva York");
   $("market-session").title = mode === "real" && s.next_open ? "Próxima ventana: " + date(s.next_open) : "";
   text("account-tag", mode === "sim" ? "Dinero ficticio" : a.ok ? "Vinculada" : "Sin conexión");
   rows($("account-details"), a.ok ? [["Efectivo en inversión", money(a.invest_cash)], ["Cuenta corriente", money(a.checking)], ["Nominal pendiente", money(s.reserved)]]
     : [["Cuenta", a.error || "Consultando cuenta"]]);
   changed("holdings", a.holdings, () => $("holdings").replaceChildren(...Object.entries(a.holdings || {}).map(([ticker, qty]) => element("li", ticker + " · " + number(qty) + " acciones"))));
   show("position-box", Boolean(p.symbol));
+  show("empty-position", !p.symbol);
   if (p.symbol) rows($("position-details"), [["Activo", p.symbol], ["Acciones", number(p.shares)], ["Invertido", money(p.cost)], ["Valor estimado", money(p.value)],
     ["Variación", pct(p.pnl_pct, true)], ["Umbral", pct(p.stop_pct)], ["Última lectura", date(p.price_at)]]);
   text("watch-tag", w.on ? "Activa" : s.state === "VIGILANCIA INTERRUMPIDA" ? "Interrumpida" : "Inactiva");
@@ -228,6 +236,8 @@ function render(s) {
   }
   changed("plan", s.plan, () => drawPlan(s.plan));
   const ops = allOperations(s);
+  show("orders-count", Boolean(ops.length));
+  text("orders-count", ops.length);
   changed("operations", ops, () => drawOperations(ops));
   changed("activity", s.events, () => $("events").replaceChildren(...(s.events || []).map(e => {
     const li = element("li");
@@ -239,10 +249,12 @@ function render(s) {
   $("csv").disabled = false;
   $("connect-open").disabled = Boolean(s.demo);
   $("mode-real").hidden = Boolean(s.demo);
+  if (mode === "real" || s.demo) connectionBadge(s);
   overview(s);
   stage(s, ops);
   gate();
   updateReceipt(ops, s);
+  document.dispatchEvent(new Event("proofline:state"));
 }
 async function refresh() {
   if (polling || busy) return;
@@ -294,18 +306,19 @@ function changeMode(next) {
   $("mode-real").setAttribute("aria-pressed", String(!sim));
   text("mode-label", sim ? "Simulación · dinero ficticio" : "Wallbit real");
   text("mode-description", sim ? "Puedes practicar sin conectar tu cuenta." : "Los saldos corresponden a tu cuenta. Revisa los permisos antes de confirmar.");
-  text("step-name", sim ? "Operar en simulación" : "Operar en Wallbit");
+  text("step-name", sim ? "Operar" : "Wallbit");
   text("fund-label", sim ? "Permitir traspaso de saldo ficticio a inversión" : "Permitir traspaso desde la cuenta corriente");
   text("analyze", sim ? "Simular operación ↗" : "Analizar con Wallbit ↗");
   text("execute", sim ? "Ejecutar en simulación" : "Confirmar orden real");
   text("engine-state", "Consultando entorno");
   text("engine-message", "");
-  for (const id of ["account-details", "holdings", "position-details", "watch-details", "divergences", "events", "desk-details", "news-list"]) $(id).replaceChildren();
-  for (const id of ["position-box", "divergences", "desk-news", "sell"]) show(id, false);
+  for (const id of ["account-details", "holdings", "position-details", "watch-details", "divergences", "events", "news-list"]) $(id).replaceChildren();
+  for (const id of ["position-box", "orders-count", "divergences", "desk-news", "sell"]) show(id, false);
+  show("empty-position", true);
   for (const id of ["metric-cash", "metric-checking", "metric-value", "metric-orders"]) text(id, "—");
   for (const id of ["metric-cash-note", "metric-env", "metric-value-note", "metric-reserved", "market-session", "watch-tag", "watch-note"]) text(id, "Por consultar");
   text("account-tag", sim ? "Simulación" : "Wallbit");
-  show("sim-settings", sim);
+  show("sim-settings-open", sim);
   $("csv").disabled = true;
   error();
   stage({}, []);
@@ -313,6 +326,7 @@ function changeMode(next) {
   drawOperations([]);
   drawSeal();
   gate();
+  document.dispatchEvent(new Event("proofline:state"));
   scheduleCost(0);
   refresh();
 }
@@ -360,6 +374,17 @@ function points(data, x0, x1, y0, y1) {
   return data.map((v, i) => [x0 + (x1 - x0) * i / (data.length - 1), max === min ? (y0 + y1) / 2 : y1 - (y1 - y0) * (v - min) / (max - min)]);
 }
 function path(coords) { return coords.map(([x, y]) => x.toFixed(2) + "," + y.toFixed(2)).join(" "); }
+function miniature(data) {
+  if (data.length < 2) return null;
+  const tone = data.at(-1) < data[0] ? " is-down" : "";
+  const graph = vector("svg", {viewBox: "0 0 240 46", preserveAspectRatio: "none", class: "sparkline" + tone, "aria-hidden": "true"});
+  graph.append(vector("polyline", {points: path(points(data, 3, 237, 4, 42))}));
+  return graph;
+}
+function sessionLabel(d) {
+  const timestamp = Date.parse(d);
+  return Number.isFinite(timestamp) ? chartDates.format(timestamp) : "";
+}
 function watchlist() {
   const target = $("watchlist");
   const active = target.contains(document.activeElement) && document.activeElement.dataset.symbol;
@@ -372,6 +397,8 @@ function watchlist() {
     const label = element("span");
     label.append(element("strong", asset.symbol), element("small", money(asset.price)));
     button.append(logo(asset), label);
+    const spark = miniature(closes(asset.serie).slice(-16));
+    if (spark) button.append(spark);
     return button;
   }));
   if (active) [...target.children].find(btn => btn.dataset.symbol === active)?.focus({preventScroll: true});
@@ -384,13 +411,20 @@ function chartPoint() {
   chart.line.setAttribute("x2", x);
   chart.marker.setAttribute("cx", x);
   chart.marker.setAttribute("cy", y);
-  const label = "Cierre " + (idx + 1) + " de " + chart.data.length + " · " + money(chart.data[idx]);
+  const dt = sessionLabel(chart.dates[idx]);
+  const label = "Cierre " + (idx + 1) + " de " + chart.data.length + " · " + money(chart.data[idx]) + (dt ? " · " + dt : "");
   $("chart-slider").setAttribute("aria-valuetext", label);
   text("chart-point", label);
 }
 function drawChart() {
   const asset = market.find(item => item.symbol === symbol);
   const data = closes(asset?.serie).slice(-range);
+  const dates = Array.isArray(asset?.serie_fechas) && asset.serie_fechas.length === asset.serie?.length && closes(asset.serie).length === asset.serie.length
+    ? asset.serie_fechas.slice(-range) : [];
+  const signals = asset?.signals || {};
+  const momentum = signals.momento_20d_pct;
+  rows($("signal-details"), [["Variación de 20 sesiones", pct(momentum, true)],
+    ["Volatilidad anual", pct(signals.volatilidad_anual_pct)], ["Caída desde máximo", pct(signals.caida_desde_maximo_pct)]]);
   text("chart-asset", asset?.name && asset.name !== symbol ? symbol + " · " + asset.name : symbol || "Activo seleccionado");
   text("chart-price", money(asset?.price));
   text("chart-source", asset?.price ? "Precio: " + asset.source + " · Cierres diarios: Yahoo Finance." : "Cotización temporalmente sin datos.");
@@ -406,27 +440,38 @@ function drawChart() {
   }
   text("chart-change", pct(change, true) + " en " + data.length + " cierres");
   $("chart-change").dataset.tone = change >= 0 ? "ok" : "error";
-  const coords = points(data, 8, 574, 18, 169);
-  const graph = vector("svg", {viewBox: "0 0 660 192", role: "img", "aria-label": "Cierres diarios de " + symbol});
+  const left = 8, right = 588, top = 14, bottom = 205;
+  const coords = points(data, left, right, top, bottom);
+  const graph = vector("svg", {viewBox: "0 0 660 228", preserveAspectRatio: "none", role: "img", "aria-label": "Cierres diarios de " + symbol});
   const defs = vector("defs", {});
   const gradient = vector("linearGradient", {id: "chart-area", x1: "0%", y1: "0%", x2: "0%", y2: "100%"});
-  gradient.append(vector("stop", {offset: 0, "stop-color": "#689cd1", "stop-opacity": ".55"}), vector("stop", {offset: 1, "stop-color": "#293e58", "stop-opacity": ".06"}));
+  gradient.append(vector("stop", {offset: 0, "stop-color": "#5bd0ed", "stop-opacity": ".46"}), vector("stop", {offset: 1, "stop-color": "#20385a", "stop-opacity": ".07"}));
   defs.append(gradient);
   graph.append(defs);
   const high = Math.max(...data), low = Math.min(...data);
   for (let tick = 0; tick < 5; tick++) {
-    const y = 18 + tick * 37.75;
-    graph.append(vector("line", {x1: 7, y1: y, x2: 575, y2: y, class: "grid-line"}));
-    const value = vector("text", {x: 587, y: y + 3});
+    const y = top + tick * (bottom - top) / 4;
+    graph.append(vector("line", {x1: left, y1: y, x2: right, y2: y, class: "grid-line"}));
+    const value = vector("text", {x: 600, y: y + 3});
     value.textContent = number(Math.round((high - (high - low) * tick / 4) * 100) / 100);
     graph.append(value);
   }
-  graph.append(vector("polygon", {points: "8,169 " + path(coords) + " 574,169", class: "area"}), vector("polyline", {points: path(coords), class: "line"}));
-  const line = vector("line", {y1: 18, y2: 169, class: "crosshair"});
+  const steps = Math.min(5, data.length - 1);
+  for (let tick = 0; tick <= steps; tick++) {
+    const index = Math.round(tick * (data.length - 1) / steps);
+    const [x] = coords[index];
+    graph.append(vector("line", {x1: x, y1: top, x2: x, y2: bottom, class: "grid-line"}));
+    const label = vector("text", {x, y: 222, "text-anchor": tick === 0 ? "start" : tick === steps ? "end" : "middle"});
+    label.textContent = sessionLabel(dates[index]) || String(index + 1);
+    graph.append(label);
+  }
+  graph.append(vector("polygon", {points: left + "," + bottom + " " + path(coords) + " " + right + "," + bottom, class: "area"}),
+    vector("polyline", {points: path(coords), class: "line", pathLength: 100, "data-animate": ""}));
+  const line = vector("line", {y1: top, y2: bottom, class: "crosshair"});
   const marker = vector("circle", {r: 4, class: "marker"});
   graph.append(line, marker);
   $("chart").replaceChildren(graph);
-  chart = {coords, data, line, marker};
+  chart = {coords, data, dates, line, marker};
   const slider = $("chart-slider");
   slider.max = String(data.length);
   slider.value = String(data.length);
@@ -438,7 +483,7 @@ function drawChart() {
     const matrix = graph.getScreenCTM();
     if (!matrix) return;
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-    slider.value = String(Math.max(1, Math.min(data.length, 1 + Math.round((point.x - 8) / 566 * (data.length - 1)))));
+    slider.value = String(Math.max(1, Math.min(data.length, 1 + Math.round((point.x - left) / (right - left) * (data.length - 1)))));
     chartPoint();
   });
 }
@@ -449,8 +494,7 @@ async function loadMarket() {
     market = await request("/api/market");
     if (!market.some(item => item.symbol === symbol)) symbol = market[0]?.symbol || "";
     text("desk-session", market.some(item => item.price) ? "Precios de referencia" : "Precios no disponibles");
-    watchlist();
-    drawChart();
+    changed("chart-prices", market, () => { watchlist(); drawChart(); });
     if (state) overview(state);
     changed("market", market, () => {
       $("market-list").replaceChildren(...market.map(asset => {
@@ -459,18 +503,23 @@ async function loadMarket() {
         header.append(logo(asset), element("h3", asset.symbol));
         card.append(header, element("p", asset.name !== asset.symbol ? asset.name : asset.exchange || asset.symbol),
           element("strong", money(asset.price)));
-        const recent = closes(asset.serie).slice(-40);
-        if (recent.length > 1) {
-          const graph = vector("svg", {viewBox: "0 0 240 46", preserveAspectRatio: "none", class: "sparkline", "aria-hidden": "true"});
-          graph.append(vector("polyline", {points: path(points(recent, 1, 239, 4, 42))}));
-          card.append(graph);
-        }
+        const graph = miniature(closes(asset.serie).slice(-40));
+        if (graph) card.append(graph);
         card.append(element("p", asset.price ? "Precio de " + asset.source : "Precio no disponible", "small muted"));
         if (asset.about) {
           const detail = element("details", null, "field-details");
           detail.append(element("summary", "Ficha del activo"), element("p", asset.about, "about"));
           card.append(detail);
         }
+        const select = element("button", "Ver en gráfico", "button quiet");
+        select.type = "button";
+        select.addEventListener("click", () => {
+          symbol = asset.symbol;
+          watchlist();
+          drawChart();
+          $("market-dialog").close();
+        });
+        card.append(select);
         return card;
       }));
       if (!market.length) $("market-list").append(element("p", "No hay instrumentos disponibles.", "muted"));
@@ -562,6 +611,7 @@ $("mandate-form").addEventListener("submit", event => {
     reviewed = s.plan?.ticket?.id || "";
     reviewedInput = JSON.stringify(input);
     render(s);
+    if (s.plan?.ticket) document.dispatchEvent(new Event("proofline:plan"));
   });
 });
 $("execute").addEventListener("click", () => {
@@ -594,6 +644,7 @@ $("reset-form").addEventListener("submit", event => {
     receiptKey = "";
     drawSeal();
     render(await request("/api/sim/reset", {cash: Number($("sim-cash").value), scenario: $("scenario").value}));
+    document.dispatchEvent(new Event("proofline:reset"));
   });
 });
 $("csv").addEventListener("click", () => act(async () => {
@@ -628,6 +679,7 @@ $("connect-open").addEventListener("click", async () => {
   try {
     const s = await request("/api/real/status");
     if (!dialog.open) return;
+    connectionBadge(s);
     show("disconnect", Boolean(s.linked));
     text("connection-state", s.linked ? "Wallbit vinculado" + (s.key_source ? " · " + s.key_source : "") : "Sin conexión a Wallbit");
   } catch (exc) { if (dialog.open) error(exc.message, "connection-error"); }
@@ -640,6 +692,7 @@ $("connect-form").addEventListener("submit", event => {
     const key = $("api-key").value.trim();
     $("api-key").value = "";
     const s = await request("/api/connect", {key});
+    connectionBadge(s);
     show("disconnect", true);
     text("connection-state", "Wallbit vinculado · almacén seguro");
     if (mode === "real") render(s);
@@ -649,6 +702,7 @@ $("connect-form").addEventListener("submit", event => {
 });
 $("disconnect").addEventListener("click", () => act(async () => {
   const s = await request("/api/disconnect", {});
+  connectionBadge(s);
   if (mode === "real") render(s);
   show("disconnect", false);
   text("connection-state", s.message || "Cuenta desconectada");
@@ -671,6 +725,7 @@ drawSeal();
 watchlist();
 scheduleCost(0);
 refresh();
+request("/api/real/status").then(connectionBadge, () => {});
 loadMarket();
 setInterval(refresh, 2200);
 setInterval(gate, 250);

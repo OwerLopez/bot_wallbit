@@ -186,7 +186,7 @@ class Engine:
                   "equilibrio_pct": verdict.even_pct, "vence": (utcnow() + timedelta(seconds=PLAN_TTL)).isoformat(timespec="seconds")}
         ticket["id"] = hashlib.sha256(json.dumps(ticket, sort_keys=True).encode()).hexdigest()[:16]
         self.j.put("plan", {"ticket": ticket, "decision": decision, "verdict": vars(verdict), "titulares": news,
-                            "senales": {k: v and {x: y for x, y in v.items() if x != "serie"} for k, v in data.items()}})
+                            "senales": {k: v and {x: y for x, y in v.items() if x not in {"serie", "serie_fechas"}} for k, v in data.items()}})
         self.j.log("decision", f"{decision['fuente']} propone {symbol}: {decision['razon']}")
         self.j.log("guardian", "Guardián: aprobado" if verdict.approved else "Guardián: rechazado. " + self._why(verdict), plan=ticket["id"])
         return verdict

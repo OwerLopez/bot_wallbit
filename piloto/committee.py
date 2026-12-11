@@ -11,7 +11,7 @@ OPINION = {"type": "object", "additionalProperties": False, "required": ["argume
 
 
 def _compact(data: dict) -> dict:
-    return {k: {x: y for x, y in v.items() if x != "serie"} if v else None for k, v in data.items()}
+    return {k: {x: y for x, y in v.items() if x not in {"serie", "serie_fechas"}} if v else None for k, v in data.items()}
 
 
 def credentials() -> bool:

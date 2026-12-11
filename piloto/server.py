@@ -214,6 +214,7 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None, *, demo:
                     "logo": info.get("logo_url"), "exchange": info.get("exchange"), "price": info.get("price") or (q and q["price"]),
                     "source": "Wallbit" if info.get("price") else "Yahoo Finance",
                     "second": q and {"price": q["price"], "at": q.get("at"), "source": "Yahoo Finance"}, "serie": (q or {}).get("serie", []),
+                    "serie_fechas": (q or {}).get("serie_fechas", []),
                     "signals": q and {k: q.get(k) for k in ("sobre_media_200", "momento_20d_pct", "volatilidad_anual_pct", "caida_desde_maximo_pct")}}
 
         hit = cache.get("market")

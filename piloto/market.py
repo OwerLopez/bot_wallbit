@@ -91,10 +91,14 @@ async def yahoo(symbol: str) -> dict | None:
                 r = await c.get(f"https://{host}.finance.yahoo.com/v8/finance/chart/{symbol}?range=1y&interval=1d")
                 r.raise_for_status()
                 res = r.json()["chart"]["result"][0]
-                closes = [x for x in res["indicators"]["quote"][0]["close"] if x]
+                observations = [(ts, value) for ts, value in zip(res.get("timestamp", ()), res["indicators"]["quote"][0]["close"])
+                                if ts is not None and value and value > 0]
+                closes = [value for _, value in observations]
                 at = datetime.fromtimestamp(res["meta"]["regularMarketTime"], timezone.utc)
                 return {"price": float(res["meta"]["regularMarketPrice"]), "at": at.isoformat(),
-                        "serie": [round(x, 2) for x in closes[-120:]], **signals(closes)}
+                        "serie": [round(x, 2) for x in closes[-120:]],
+                        "serie_fechas": [datetime.fromtimestamp(ts, NY).date().isoformat() for ts, _ in observations[-120:]],
+                        **signals(closes)}
         except Exception:
             continue
     return None

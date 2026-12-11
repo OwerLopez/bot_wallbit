@@ -8,7 +8,11 @@ Panel local para simular una inversión, revisar cuánto costaría y contrastar 
 
 ![Dashboard de Proofline ejecutado en Chromium, con cotizaciones públicas y fondos ficticios](docs/capturas/dashboard.png)
 
-Las capturas se obtuvieron ejecutando el panel. La cartera, los saldos y las operaciones de las imágenes son ficticios. [Portada](docs/capturas/portada.png) · [Vista móvil](docs/capturas/movil.png) · [Evidencia de una operación simulada](docs/capturas/evidencia.png) · [PDF de ejemplo](docs/recibo-simulacion.pdf)
+En escritorio, la terminal coloca el seguimiento, el gráfico, la cartera y la orden en una sola pantalla. El catálogo, el gráfico ampliado, el estado, los ajustes y el recibo se abren como ventanas flotantes. En móvil, la orden y la actividad se apilan con accesos directos.
+
+Las capturas se obtuvieron ejecutando el panel. La cartera, los saldos y las operaciones de las imágenes son ficticios. [Plan](docs/capturas/plan.png) · [Guía animada](docs/capturas/portada.png) · [Vista móvil](docs/capturas/movil.png) · [Evidencia](docs/capturas/evidencia.png) · [PDF de ejemplo](docs/recibo-simulacion.pdf)
+
+Los patrones de organización se contrastaron con [OpenCharts](https://github.com/dylanpersonguy/OpenCharts), [Dockview](https://dockview.dev/docs/overview/introduction/) y [comentarios de diseño sobre terminales en Reddit](https://www.reddit.com/r/UI_Design/comments/1whrvrw/feedback_on_a_darkmode_crypto_trading_dashboard/). Las ventanas usan [dialog](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog). Las fuentes locales son Manrope y JetBrains Mono de [Fontsource](https://fontsource.org/), con sus licencias en [static/fonts](piloto/static/fonts).
 
 - **Simula.** Elige el presupuesto, el umbral y uno de cuatro escenarios, incluido un corte después de enviar.
 - **Revisa.** El plan muestra activo, precio de referencia, desembolso, comisión y vencimiento. El estimador muestra el costo en USD y en PEN cuando hay tipo de cambio.
@@ -25,7 +29,7 @@ python -m venv .venv
 .venv\Scripts\python -m piloto demo
 ```
 
-La demostración abre `http://127.0.0.1:8766` con almacenamiento temporal, conexión a Wallbit bloqueada y fondos ficticios. Puede consultar cotizaciones públicas. La mesa se abre desde **Operar**. Para volver a la edición local persistente y conectar una clave `read` desde el panel, ejecuta `.venv\Scripts\python -m piloto panel` y abre `http://127.0.0.1:8765`. Para recoger cambios de esta versión, reinicia una instancia antigua una vez resueltas sus órdenes pendientes.
+La demostración abre `http://127.0.0.1:8766` con almacenamiento temporal, conexión a Wallbit bloqueada y fondos ficticios. Puede consultar cotizaciones públicas. La terminal es la vista inicial. Para volver a la edición local persistente y conectar una clave `read` desde el panel, ejecuta `.venv\Scripts\python -m piloto panel` y abre `http://127.0.0.1:8765`. Para recoger cambios de esta versión, reinicia una instancia antigua una vez resueltas sus órdenes pendientes.
 
 El instalador por usuario se compila con:
 
