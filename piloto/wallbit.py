@@ -41,7 +41,8 @@ HINTS = {
 # Pausa que pidió Wallbit, por servidor. Insistir durante la pausa la alarga, así que nadie consulta hasta que termine.
 _paused: dict[str, float] = {}
 _recent: dict[str, deque] = {}
-PER_MINUTE = 40  # tope propio por servidor: Wallbit no publica el suyo
+PER_MINUTE = 15  # tope propio por servidor: Wallbit no publica el suyo y corta cerca de las 20 seguidas
+SLOW = {"/fees", "/rates", "/cards", "/wallets"}  # casi no cambian: se leen una vez cada 10 minutos
 _PAUSE_FILE = Path(tempfile.gettempdir()) / "proofline-pausa.json"
 
 
@@ -85,6 +86,8 @@ class Wallbit:
     def __init__(self, api_key: str, base_url: str, transport: httpx.AsyncBaseTransport | None = None):
         self._api_key = api_key
         self._base_url = base_url
+        self._live = transport is None and base_url.endswith("wallbit.io")
+        self._memo: dict[str, tuple[float, Any]] = {}
         self._http = httpx.AsyncClient(
             base_url=base_url,
             headers={"X-API-Key": api_key, "Accept": "application/json"},
@@ -105,7 +108,7 @@ class Wallbit:
     def _pause(self, resp: httpx.Response) -> None:
         raw = resp.headers.get("retry-after", "")
         _paused[self._base_url] = time.time() + (min(max(int(raw), 5), 7200) if raw.isdigit() else 60)
-        if self._base_url.endswith("wallbit.io"):
+        if self._base_url.endswith("wallbit.io"):  # también vale para el próximo arranque
             try:
                 _PAUSE_FILE.write_text(json.dumps({self._base_url: _paused[self._base_url]}))
             except OSError:
@@ -113,8 +116,8 @@ class Wallbit:
 
     async def _pace(self) -> None:
         """Reparte las lecturas: hasta PER_MINUTE por minuto. Si el cupo se llena, espera unos segundos o avisa."""
-        if not self._base_url.endswith("wallbit.io"):
-            return  # servidores de prueba
+        if not self._live:
+            return  # pruebas sin red
         times = _recent.setdefault(self._base_url, deque(maxlen=PER_MINUTE))
         for _ in range(16):
             now = time.time()
@@ -125,6 +128,9 @@ class Wallbit:
         raise WallbitError("Hay muchas consultas a la vez. Vuelve a intentarlo en un minuto.", 429)
 
     async def _read(self, method: str, path: str, **kw: Any) -> Any:
+        slot = path + json.dumps(kw, sort_keys=True, default=str)
+        if path in SLOW and slot in self._memo and time.time() - self._memo[slot][0] < 600:
+            return self._memo[slot][1]
         last: Exception | None = None
         for attempt in range(3):
             self._check_pause()
@@ -141,6 +147,8 @@ class Wallbit:
                         raise WallbitError("Wallbit devolvió una respuesta ilegible.") from None
                     if not isinstance(payload, dict) or "data" not in payload:
                         raise WallbitError("Respuesta de Wallbit sin datos reconocibles.")
+                    if path in SLOW:
+                        self._memo[slot] = (time.time(), payload)
                     return payload
                 if resp.status_code == 429:
                     self._pause(resp)
