@@ -62,7 +62,10 @@ time{color:var(--mute);font-size:13px;margin-right:8px;font-variant-numeric:tabu
       <input id="confirm" type="text" autocomplete="off">
       <div class="row"><button class="main" id="arm" disabled>Activar Proofline</button></div>
     </div>
-    <p class="mute small" id="liveoff" hidden>El dinero real está apagado. Para activarlo, ejecuta <code>python -m piloto conectar</code> y reinicia el panel.</p>
+    <div id="liveoff" hidden>
+      <div class="row"><button class="main" id="assist">Guiarme para invertir</button></div>
+      <p class="mute small">Modo de solo lectura: Proofline te dice qué comprar, tú lo confirmas en la app de Wallbit y él lo verifica.</p>
+    </div>
     <p class="err" id="err" role="alert"></p>
     <div class="row"><button class="danger" id="stop">Detener todo</button><button id="sell" hidden>Vender la posición</button></div>
   </section>
@@ -90,8 +93,8 @@ time{color:var(--mute);font-size:13px;margin-right:8px;font-variant-numeric:tabu
 const TOKEN = "__TOKEN__";
 const $ = id => document.getElementById(id);
 const usd = n => Number(n || 0).toLocaleString("en-US", {style: "currency", currency: "USD"});
-const KIND = {probe: "Compra de prueba", main: "Compra principal", exit: "Venta", fund: "Traspaso"};
-const STATE = {SENDING: "enviando", SENT: "recibida, sin confirmar", UNKNOWN: "en duda, se está buscando", FILLED: "confirmada", REJECTED: "rechazada"};
+const KIND = {probe: "Compra de prueba", main: "Compra principal", exit: "Venta", fund: "Traspaso", manual: "Compra en la app", manual_exit: "Venta en la app"};
+const STATE = {SENDING: "enviando", SENT: "pendiente de confirmar", UNKNOWN: "en duda, se está buscando", FILLED: "confirmada", REJECTED: "rechazada"};
 let live = false;
 
 function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
@@ -123,6 +126,7 @@ $("text").addEventListener("input", e => {
 $("amount").addEventListener("input", gate); $("confirm").addEventListener("input", gate);
 $("analyze").onclick = e => act(e.target, () => call("/api/analyze", form()));
 $("arm").onclick = e => act(e.target, async () => { const r = await call("/api/arm", {...form(), confirm: $("confirm").value}); $("confirm").value = ""; return r; });
+$("assist").onclick = e => act(e.target, () => call("/api/assist", form()));
 $("stop").onclick = e => act(e.target, () => call("/api/stop", {}));
 $("sell").onclick = e => { if (confirm("¿Vender toda la posición de Proofline a precio de mercado?")) act(e.target, () => call("/api/sell", {})); };
 $("receipt").onclick = async () => {
@@ -135,7 +139,7 @@ function rows(dl, pairs) { fill(dl, ...pairs.flatMap(([k, v]) => [el("dt", k), e
 function render(s) {
   live = s.live;
   $("st").textContent = s.state; $("msg").textContent = s.message;
-  $("state").className = "state " + (s.state === "INVERTIDO" ? "ok" : ["ERROR", "REVISAR", "PLAN RECHAZADO"].includes(s.state) ? "bad" : "");
+  $("state").className = "state " + (s.state === "INVERTIDO" ? "ok" : ["ERROR", "REVISAR", "PLAN RECHAZADO", "VENDE AHORA"].includes(s.state) ? "bad" : "");
   $("livebox").hidden = !s.live; $("liveoff").hidden = s.live;
   fill($("tags"),
     el("span", s.account.ok ? "Wallbit vinculado" : "Wallbit sin vincular", "tag " + (s.account.ok ? "ok" : "bad")),

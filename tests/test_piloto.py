@@ -316,3 +316,31 @@ def test_mcp_consulta_pero_no_puede_mover_dinero(tmp_path, monkeypatch):
             assert "DETENIDO" in str((await c.call_tool("detener", {})).content)
         assert fake.posts == []
     asyncio.run(go())
+
+
+def test_modo_guiado_verifica_sin_enviar_ordenes(tmp_path):
+    async def go():
+        fake = FakeWallbit(cash=0, checking=6)
+        eng = make(fake, tmp_path, live=False)
+        await eng.arm(assisted=True, amount=5, max_loss_pct=4, allow_funding=True, text="")
+        await until(eng, "TU TURNO")
+        fake._fill({"symbol": "SPY", "direction": "BUY", "amount": eng.j.open_intents()[0]["amount"]})  # compra en la app
+        await until(eng, "INVERTIDO")
+        assert eng.receipt()["inversion_verificada"]
+        fake.price = PRICE * 0.9
+        await until(eng, "VENDE AHORA")
+        fake.shares["SPY"] = 0
+        await until(eng, "TERMINADO")
+        assert fake.posts == [] and fake.checking == 6 and eng.holding_shares() == 0
+    asyncio.run(go())
+
+
+def test_modo_guiado_se_puede_detener_y_repetir(tmp_path):
+    async def go():
+        eng = make(FakeWallbit(), tmp_path, live=False)
+        for _ in range(2):
+            await eng.arm(assisted=True, **ARGS)
+            await until(eng, "TU TURNO")
+            await eng.stop()
+        assert not eng.j.open_intents()
+    asyncio.run(go())

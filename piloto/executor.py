@@ -62,7 +62,8 @@ class Executor:
         taken |= {i["result"].get("uuid") for i in self.j.intents() if i["id"] != intent["id"]}
         by_amount = intent["amount"] is not None
         expected = intent["amount"] if by_amount else (intent["shares"] or 0) * intent["before"]["price"]
-        tolerance = max(0.10, expected * (0.02 if by_amount else 0.15))
+        exact = by_amount and intent["kind"] != "manual"  # a mano, la persona puede redondear
+        tolerance = max(0.10, expected * (0.02 if exact else 0.15))
         fresh = [t for t in trades if t["uuid"] not in taken and abs(usd_of(t) - expected) <= tolerance]
         return min(fresh, key=lambda t: abs(usd_of(t) - expected)) if fresh else None
 

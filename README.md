@@ -27,7 +27,7 @@ flowchart LR
 
 ## Vincular tu cuenta
 
-Necesitas Python 3.11+, la verificación de inversión (KYC) completa y un plan **Pro o Max**: Wallbit no permite claves con permiso `trade` en el plan Classic. Con una clave solo `read` puedes vincular tu saldo y analizar, sin invertir.
+Necesitas Python 3.11+, la verificación de inversión (KYC) completa y un plan **Pro o Max**: Wallbit no permite claves con permiso `trade` en el plan Classic. Con una clave solo `read` funciona el **modo guiado**: Proofline te dice qué comprar, tú lo confirmas en la app de Wallbit y él verifica la compra y vigila tu límite de pérdida.
 
 ```powershell
 python -m venv .venv
@@ -38,7 +38,7 @@ python -m venv .venv
 1. Crea la clave en [developer.wallbit.io/dashboard](https://developer.wallbit.io/dashboard) → **Agents** → **Create agent**, con permisos `read` y `trade`. No hace falta `Wallsync`.
 2. Pégala cuando `conectar` la pida. Se guarda solo en tu `.env`, que está excluido de git. El panel se abre solo.
 3. Abre <http://127.0.0.1:8765>, escribe tu mandato y pulsa **Analizar sin invertir**.
-4. Para usar dinero real, escribe `INVERTIR` y pulsa **Activar Proofline**.
+4. Con clave `read`, pulsa **Guiarme para invertir**. Con `trade`, escribe `INVERTIR` y pulsa **Activar Proofline**.
 
 Después: `python -m piloto panel` abre el panel y `python -m piloto revisar` comprueba conexión y saldo sin operar.
 

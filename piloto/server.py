@@ -38,7 +38,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
 
     async def refresher() -> None:
         while True:
-            await asyncio.sleep(20)
+            await asyncio.sleep(60)  # la API permite 10 000 solicitudes al día
             await eng.background()
 
     @asynccontextmanager
@@ -87,6 +87,10 @@ def create_app(engine: Engine | None = None) -> FastAPI:
         if m.confirm.strip().upper() != "INVERTIR":
             raise HTTPException(400, "Escribe INVERTIR para confirmar.")
         return await run(lambda: eng.arm(**m.model_dump(exclude={"confirm"})))
+
+    @app.post("/api/assist", dependencies=[Depends(auth)])
+    async def assist(m: Mandate):
+        return await run(lambda: eng.arm(assisted=True, **m.model_dump()))
 
     @app.post("/api/stop", dependencies=[Depends(auth)])
     async def stop():

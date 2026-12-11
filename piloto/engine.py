@@ -151,10 +151,14 @@ class Engine:
                  else "El guardián rechazó el plan: " + self._why(v))
         return self.status()
 
-    async def arm(self, **kw) -> dict:
-        if not self.cfg.live:
+    async def arm(self, assisted: bool = False, **kw) -> dict:
+        """assisted: con clave de solo lectura, la persona compra en la app y Proofline verifica."""
+        if not assisted and not self.cfg.live:
             raise ValueError("El dinero real está apagado. Actívalo con «python -m piloto conectar».")
-        m = self._new_mandate(**kw)
+        if assisted and not (await self.refresh_account()).get("ok"):
+            raise ValueError(self.account["error"])
+        m = {**self._new_mandate(**kw), "assisted": assisted}
+        self.j.put("mandate", m)
         self.j.put("armed", True)
         self.j.log("mandato", f"Activado por el usuario: ${m['amount']:.2f}, pérdida máxima {m['max_loss_pct']:g}%")
         self.task = asyncio.create_task(self._wrap(self._cycle()))
@@ -163,13 +167,17 @@ class Engine:
     async def resume(self) -> None:
         """Al reiniciar: primero concilia lo pendiente; nunca reenvía."""
         await self.refresh_account()
-        if self.j.get("armed") and self.cfg.live and self.cfg.api_key:
+        assisted = (self.j.get("mandate") or {}).get("assisted")
+        if self.j.get("armed") and (self.cfg.live or assisted) and self.cfg.api_key:
             self.j.log("reinicio", "Proofline se reinició: revisa lo pendiente antes de continuar.")
             self.task = asyncio.create_task(self._wrap(self._cycle()))
 
     async def stop(self) -> dict:
         self.j.put("armed", False)
         await self._cancel()
+        for i in self.j.open_intents():
+            if i["kind"] == "manual":
+                self.j.set_intent(i["id"], "REJECTED", error="Cancelada antes de detectar la compra")
         extra = " Tu inversión sigue en tu cuenta, pero ya no se vigila el límite de pérdida." if self.holding_shares() > EPS else ""
         self.set("DETENIDO", "Detenido por ti. No se enviarán más órdenes." + extra)
         return self.status()
@@ -220,6 +228,8 @@ class Engine:
     async def _cycle(self) -> None:
         m = self.j.get("mandate")
         mid = m["id"]
+        if m.get("assisted"):
+            return await self._assisted(m)
         await self._settle_pending()
         if self._filled("SELL"):
             return self._finish("La posición ya fue vendida.")
@@ -253,6 +263,38 @@ class Engine:
         self.j.log("victoria", "Inversión real completada y verificada en Wallbit.")
         await self._hold()
 
+    async def _assisted(self, m: dict) -> None:
+        """Con clave de solo lectura: propone, espera la compra hecha en la app y la verifica."""
+        mid = m["id"]
+        if not self._filled("BUY"):
+            pending = next((i for i in self.j.open_intents() if i["mandate"] == mid), None)
+            if not pending:
+                await self._wait_market()
+                self.set("ANALIZANDO", "Evaluando el mercado y el riesgo.")
+                v = await self.make_plan(m)
+                if not v.approved:
+                    return self._finish("El guardián rechazó el plan: " + self._why(v), "ERROR")
+                holdings, known = await asyncio.gather(self.api.holdings(), self.api.trades())
+                iid = self.j.new_intent(mid, "manual", v.symbol, "BUY", v.total, None, {
+                    "cash": holdings.get("USD", 0.0), "shares": holdings.get(v.symbol, 0.0),
+                    "uuids": [t["uuid"] for t in known], "price": 0})
+                self.j.set_intent(iid, "SENT")
+                pending = self.j.intent(iid)
+            plan = self.j.get("plan")["verdict"]
+            move = f"pasa ${plan['funding']:.2f} a inversión y " if plan["funding"] else ""
+            self.set("TU TURNO", f"En la app de Wallbit, {move}compra ${pending['amount']:.2f} de {pending['symbol']}. "
+                                 "Lo detectaré y verificaré solo.")
+            while pending["state"] != "FILLED":
+                await asyncio.sleep(self.ex.poll * 3)
+                try:
+                    pending = await self.ex.check_once(pending["id"])
+                except WallbitError as exc:
+                    self.j.log("aviso", f"No se pudo consultar: {exc}")
+                if pending["state"] == "REJECTED":
+                    return self._finish("Wallbit rechazó la compra. Revísala en la app.", "ERROR")
+        self.j.log("victoria", "Inversión real completada y verificada en Wallbit.")
+        await self._hold()
+
     async def _settle_pending(self) -> None:
         for i in self.j.open_intents():
             self.set("CONCILIANDO", "Buscando en Wallbit una operación pendiente. No se reenvía.")
@@ -263,25 +305,37 @@ class Engine:
 
     async def _hold(self) -> None:
         m, symbol = self.j.get("mandate"), self.j.get("plan")["verdict"]["symbol"]
-        limit, breaches = m["max_loss_pct"], 0
+        limit, breaches, assisted = m["max_loss_pct"], 0, m.get("assisted")
         while True:
             try:
                 price = float((await self.api.asset(symbol))["price"])
+                alert = False
+                if assisted and (await self.api.holdings()).get(symbol, 0.0) < self.holding_shares() * 0.01:
+                    sold = self.holding_shares()
+                    iid = self.j.new_intent(m["id"], "manual_exit", symbol, "SELL", None, sold, {})
+                    self.j.set_intent(iid, "FILLED", shares=sold, price=price, usd=round(sold * price, 2),
+                                      tx_status="PRECIO ESTIMADO")
+                    self.position = {}
+                    return self._finish("Ya vendiste la posición en la app.")
                 shares, cost = self.holding_shares(), sum(i["result"]["usd"] for i in self._filled("BUY"))
                 pnl = (shares * price / cost - 1) * 100 if cost else 0.0
                 self.position = {"symbol": symbol, "shares": shares, "price": price, "cost": cost,
                                  "value": round(shares * price, 2), "pnl_pct": round(pnl, 3), "stop_pct": -limit}
-                self.set("INVERTIDO", f"Inversión verificada en {symbol}. Vigilando el límite de pérdida.")
                 if market.is_open() and pnl <= -limit:
                     second = await market.yahoo(symbol)
                     agrees = second is None or abs(second["price"] / price - 1) <= 0.015
                     breaches = breaches + 1 if agrees else 0
                     need = CONFIRMATIONS if second else CONFIRMATIONS_ALONE
                     self.j.log("riesgo", f"Pérdida {pnl:.2f}%: lectura {breaches} de {need}")
-                    if breaches >= need:
+                    alert = breaches >= need
+                    if alert and not assisted:
                         return await self._exit(f"Límite de pérdida alcanzado ({pnl:.2f}%)")
                 else:
                     breaches = 0
+                if alert:
+                    self.set("VENDE AHORA", f"{symbol} superó tu límite de pérdida de {limit:g}%. Véndelo en la app de Wallbit.")
+                else:
+                    self.set("INVERTIDO", f"Inversión verificada en {symbol}. Vigilando el límite de pérdida.")
             except WallbitError as exc:
                 self.j.log("aviso", f"Sin datos por ahora: {exc}")
             await asyncio.sleep(HOLD_EVERY)
