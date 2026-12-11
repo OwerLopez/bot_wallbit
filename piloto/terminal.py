@@ -258,6 +258,11 @@ def build(edition: str, wallbit, cap=lambda: MAX_WEB) -> APIRouter:
             return {"s": sym(s), **cuant.pulse(list(hist.values()))}
         return await guard(job())
 
+    @api.get("/api/t/expediente")
+    async def public_dossier(s: str):
+        """El análisis sin la cuenta: sigue disponible aunque Wallbit pida una pausa."""
+        return await guard(dossier(sym(s), None))
+
     @api.get("/api/t/empresa")
     async def company(s: str):
         return await guard(datos.company(sym(s)))

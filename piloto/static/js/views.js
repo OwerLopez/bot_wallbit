@@ -176,7 +176,7 @@ async function analyze(sym) {
   agentUsd = Math.max(1, readNum($("agent-usd")) || 5);
   const q = encodeURIComponent(sym);
   try {
-    const [d, f, t] = await Promise.all([api("/api/w/expediente?s=" + q).catch(e => { if (e.status === 429) return api("/api/t/pulso?s=" + q).then(() => { throw e; }); throw e; }), api("/api/t/perspectiva?s=" + q).catch(e => ({error: e.message})),
+    const [d, f, t] = await Promise.all([api("/api/w/expediente?s=" + q).catch(e => { if (e.status === 429) return api("/api/t/expediente?s=" + q); throw e; }), api("/api/t/perspectiva?s=" + q).catch(e => ({error: e.message})),
       state.account ? api("/api/w/orden", {symbol: sym, side: "BUY", amount: agentUsd}).catch(e => ({error: e.message})) : null]);
     report(d, f, t);
   } catch (e) { $("agent-out").replaceChildren(panel(null, empty("No se pudo analizar " + sym, e.message, button("Reintentar", "btn ghost small", () => analyze(sym))))); }
