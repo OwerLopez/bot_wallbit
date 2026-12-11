@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
-from datetime import datetime
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -67,7 +67,11 @@ class FakeWallbit:
         self.cash -= sign * usd
         if not self.no_shares:
             self.shares[b["symbol"]] = self.shares.get(b["symbol"], 0) + sign * n
-        self.txs.append({"uuid": f"tx{len(self.txs)}", "type": "TRADE", "status": self.status, "source_amount": usd / self.part, "dest_amount": 0})
+        self.txs.append({"uuid": f"tx{len(self.txs)}", "type": "TRADE", "status": self.status, "created_at": datetime.now(timezone.utc).isoformat(),
+                         "source_currency": {"code": "USD" if sign == 1 else b["symbol"]},
+                         "dest_currency": {"code": b["symbol"] if sign == 1 else "USD"},
+                         "source_amount": usd / self.part if sign == 1 else n, "dest_amount": n if sign == 1 else usd,
+                         "trade_info": {"shares": n, "share_price": self.price, "symbol": b["symbol"], "direction": b["direction"]}})
 
 
 def make(fake, tmp_path, live=True):
@@ -81,7 +85,7 @@ def make(fake, tmp_path, live=True):
 def offline(monkeypatch):
     async def real(symbol, ttl=0):
         """Segunda fuente de precio: coincide con el bróker de la prueba."""
-        return {"price": FakeWallbit.current.price, "sobre_media_200": True, "momento_20d_pct": -1, "volatilidad_anual_pct": 12}
+        return {"at": datetime.now(timezone.utc).isoformat(), "price": FakeWallbit.current.price, "sobre_media_200": True, "momento_20d_pct": -1, "volatilidad_anual_pct": 12}
 
     async def snap(symbols):
         return {s: await real(s) for s in symbols}

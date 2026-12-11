@@ -10,3 +10,7 @@ API.txt
 *.key
 /build/
 /dist/
+
+.vercel
+.env*
+!.env.example

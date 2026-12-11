@@ -9,6 +9,8 @@ El navegador se conecta por loopback. El proceso consulta Wallbit, cotizaciones 
 | Exposición de claves | Almacén del sistema, validación que omite el cuerpo, redacción de claves reflejadas por el proveedor y access log desactivado. | Migrar o proteger configuraciones heredadas en archivos. |
 | Reenvío o error de conciliación | Consumo local del plan, unicidad, estados explícitos y contraste de evidencia. | Wallbit controla la ejecución. Un resultado ambiguo requiere revisar la cuenta. |
 | Cotización vencida o caída de red | Control de frescura, alerta de interrupción y revalidación antes del envío. | El umbral local depende de conectividad, proceso y mercado. |
+| Clave de un visitante en la web | Solo en su pestaña y en la cabecera de sus propias consultas, sin base de datos ni registro, respuestas sin caché. | Quien controla el servidor podría cambiar el código: usa una clave de solo lectura. |
+| Exceso de consultas a Wallbit | Se obedece `Retry-After` sin insistir y las lecturas se agrupan. | El límite es por dirección IP: en la web la comparten los visitantes. |
 | Paquetes comprometidos | Versiones y hashes, pip-audit, CodeQL, Dependabot y SBOM CycloneDX en CI. | Revisar alertas nuevas, cadena de firma y distribución. |
 | Manipulación del recibo | Huella local y referencia del bróker si existe. | La huella local carece de anclaje independiente. |
 

@@ -9,7 +9,6 @@ import time
 from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -19,26 +18,19 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import config, market
+from . import config, datos, market, terminal
 from .config import Config
 from .engine import APP_FEE, Engine
+from .executor import read_tx
 from .guardian import fee_for
-from .journal import Journal
+from .journal import Journal, now
+from .server_headers import HEADERS, STATIC
 from .sim import SCENARIOS, SimBroker
 from .wallbit import Wallbit, WallbitError
 
-STATIC = Path(__file__).parent / "static"
 Mode = Literal["real", "sim"]
 MAX_BODY = 8_000
 WRITES_PER_MINUTE = 60
-HEADERS = {
-    "Content-Security-Policy": ("default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; media-src 'self'; "
-                                "img-src 'self' data: https://static.atomicvest.com; connect-src 'self'; base-uri 'none'; "
-                                "form-action 'none'; frame-ancestors 'none'"),
-    "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
-    "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin",
-    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
-}
 
 
 class Strict(BaseModel):
@@ -50,10 +42,19 @@ class Mandate(Strict):
     max_loss_pct: float = Field(default=4, gt=0, le=100, allow_inf_nan=False)
     allow_funding: bool = False
     text: str = Field(default="", max_length=200)
+    symbol: str = Field(default="", max_length=15)
+
+    @field_validator("symbol")
+    @classmethod
+    def known(cls, v: str) -> str:
+        return datos.symbol_ok(v) if v else ""
 
 
-class Arm(Strict):
+class Approval(Strict):
     plan: str = Field(pattern=r"^[0-9a-f]{16}$")
+
+
+class Arm(Approval):
     confirm: str = Field(max_length=20)
 
 
@@ -107,8 +108,9 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None, *, demo:
     async def refresher() -> None:
         while True:
             await asyncio.sleep(60)  # la API permite 10 000 solicitudes al día
-            for e in engines.values():
-                await e.background()
+            for e in tuple(engines.values()):
+                if e is sim or e is real:
+                    await e.background()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -178,9 +180,16 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None, *, demo:
     # ---------- página ----------
     @app.get("/", response_class=HTMLResponse)
     async def page():
-        return (STATIC / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token)
+        return (STATIC / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token).replace("__EDICION__", "local")
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    # ---------- terminal ----------
+    @asynccontextmanager
+    async def wallbit(_: Request):
+        yield real.api if real.linked and not demo else None
+
+    app.include_router(terminal.build("local", wallbit, lambda: real.cfg.hard_cap), **secure)
 
     # ---------- consultas ----------
     @app.get("/api/{mode}/status", **secure)
@@ -231,6 +240,29 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None, *, demo:
         return {"amount": amount, "fee_app": app_fee, "out": round(amount + app_fee, 2), "even_pct": round(2 * app_fee / amount * 100, 2),
                 "fee_api": fee_for(amount, (acc["fee_pct"] / 100, acc["fixed_fee"])) if acc.get("ok") else None, "pen": acc.get("pen")}
 
+    @app.get("/api/real/history", **secure)
+    async def history(page: int = 1):
+        if demo or not real.linked:
+            raise HTTPException(403, "Conecta una cuenta de Wallbit.")
+        if not 1 <= page <= 10000:
+            raise HTTPException(400, "Página inválida.")
+        account = real
+        try:
+            items, pages = await account.api.trade_page(page)
+            trades = [read_tx(row) for row in items]
+        except WallbitError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        if account is not real:
+            raise HTTPException(409, "Cambió la conexión.")
+        return {"source": "Wallbit", "at": now(), "page": page, "pages": pages, "trades": trades}
+
+    @app.post("/api/real/refresh", **secure)
+    async def sync_account(_: Empty):
+        if demo or not real.linked:
+            raise HTTPException(403, "Conecta una cuenta de Wallbit.")
+        await real.refresh_account()
+        return view("real")
+
     @app.get("/api/health", **secure)
     async def state():
         return {"activo_s": round(time.time() - health["desde"]), "solicitudes": health["solicitudes"], "errores": health["errores"],
@@ -251,8 +283,8 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None, *, demo:
         return view(mode)
 
     @app.post("/api/real/assist", **secure)
-    async def assist(m: Mandate):
-        await run(lambda: real.assist(**m.model_dump()))
+    async def assist(m: Approval):
+        await run(lambda: real.guide(m.plan))
         return view("real")
 
     @app.post("/api/{mode}/pause", **secure)
@@ -290,49 +322,61 @@ def create_app(engine: Engine | None = None, sim: Engine | None = None, *, demo:
         return view("sim")
 
     # ---------- conexión ----------
-    async def switch(key: str, source: str) -> None:
-        old = real.api
-        real.cfg = replace(real.cfg, api_key=key, key_source=source)
-        real.api = real.ex.api = Wallbit(key, real.cfg.base_url)
+    connection_lock = asyncio.Lock()
+
+    def check_switch():
+        if demo:
+            raise HTTPException(403, "La demostración solo admite fondos ficticios.")
+        if real.busy() or real.j.open_intents() or real.j.get("armed"):
+            raise HTTPException(409, "Detén la vigilancia y revisa las operaciones pendientes antes de cambiar la conexión.")
+
+    async def switch(key: str) -> dict:
+        nonlocal real
+        check_switch()
+        cfg = replace(real.cfg, api_key=key, key_source="almacén seguro" if key else "", live=False)
+        candidate = Engine(cfg, api=Wallbit(key, cfg.base_url))
+        try:
+            account = await candidate.refresh_account()
+            if key:
+                if not account.get("ok"):
+                    raise HTTPException(400, account["error"])
+                await candidate.api.trade_page(1)
+            check_switch()
+            try:
+                if key:
+                    config.vault_set(key)
+                else:
+                    config.vault_delete()
+            except Exception as exc:
+                raise HTTPException(500, "El almacén seguro no pudo guardar el cambio. Comprueba el acceso del sistema.") from exc
+        except BaseException as exc:
+            await candidate.api.close()
+            candidate.j.close()
+            if isinstance(exc, WallbitError):
+                raise HTTPException(400, str(exc)) from exc
+            raise
+        old = real
+        real = engines["real"] = candidate
         sim.api.prices = real.api if key else None
         cache.clear()
-        await real.refresh_account()
-        await old.close()
+        if key:
+            real.j.log("conexion", "Acceso de lectura comprobado con Wallbit.")
+            if real.j.open_intents():
+                real.set("REVISAR", "Revisa la operación pendiente en Wallbit.")
+        else:
+            real.set("LISTO", "Cuenta desconectada. Para revocar la clave, abre el panel de Wallbit.")
+        await old.api.close()
+        old.j.close()
+        return view("real")
 
     @app.post("/api/connect", **secure)
     async def connect(c: Connect):
-        if demo:
-            raise HTTPException(403, "La demostración usa fondos ficticios y no admite claves.")
-        if real.busy():
-            raise HTTPException(400, "Detén Proofline antes de cambiar la conexión.")
-        key = c.key.get_secret_value()
-        probe = Wallbit(key, real.cfg.base_url)
-        try:
-            await probe.checking()
-        except WallbitError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        finally:
-            await probe.close()
-        try:
-            config.vault_set(key)
-        except Exception as exc:
-            raise HTTPException(500, "No se pudo guardar en el almacén seguro de tu sistema.") from exc
-        real.j.log("conexion", "Cuenta de Wallbit conectada. Clave guardada en el almacén seguro del sistema.")
-        await switch(key, "almacén seguro")
-        return view("real")
+        async with connection_lock:
+            return await switch(c.key.get_secret_value())
 
     @app.post("/api/disconnect", **secure)
     async def disconnect(_: Empty):
-        if demo:
-            raise HTTPException(403, "La demostración no tiene una cuenta vinculada.")
-        if real.busy() or real.j.open_intents():
-            raise HTTPException(400, "Detén Proofline y resuelve lo pendiente antes de desconectar.")
-        config.vault_delete()
-        source = real.cfg.key_source
-        real.j.log("conexion", "Cuenta desconectada.")
-        await switch("", "")
-        note = "" if source in ("", "almacén seguro") else f" La clave sigue en {source}: bórrala de ahí."
-        real.set("LISTO", "Cuenta desconectada. Para anular la clave, revócala en el panel de Wallbit." + note)
-        return view("real")
+        async with connection_lock:
+            return await switch("")
 
     return app

@@ -2,45 +2,68 @@
 
 [![Pruebas](https://github.com/OwerLopez/bot_wallbit/actions/workflows/pruebas.yml/badge.svg)](https://github.com/OwerLopez/bot_wallbit/actions/workflows/pruebas.yml) [![Seguridad](https://github.com/OwerLopez/bot_wallbit/actions/workflows/seguridad.yml/badge.svg)](https://github.com/OwerLopez/bot_wallbit/actions/workflows/seguridad.yml)
 
-Panel local para simular una inversión, revisar cuánto costaría y contrastar la ejecución con Wallbit. Proyecto independiente. Los resultados históricos y simulados no garantizan rentabilidad.
+Terminal de inversión para cuentas de Wallbit. Muestra el mercado y tu cuenta con datos reales, revisa el riesgo de cada compra antes de que pongas dinero y comprueba después que la operación salió bien.
 
-## Panel
+**Pruébala: [proofline-five.vercel.app](https://proofline-five.vercel.app)**
 
-![Dashboard de Proofline ejecutado en Chromium, con cotizaciones públicas y fondos ficticios](docs/capturas/dashboard.png)
+Proyecto independiente: no es un producto de Wallbit.
 
-En escritorio, la terminal coloca el seguimiento, el gráfico, la cartera y la orden en una sola pantalla. El catálogo, el gráfico ampliado, el estado, los ajustes y el recibo se abren como ventanas flotantes. En móvil, la orden y la actividad se apilan con accesos directos.
+![Terminal de Proofline](docs/capturas/terminal.png)
 
-Las capturas se obtuvieron ejecutando el panel. La cartera, los saldos y las operaciones de las imágenes son ficticios. [Plan](docs/capturas/plan.png) · [Guía animada](docs/capturas/portada.png) · [Vista móvil](docs/capturas/movil.png) · [Evidencia](docs/capturas/evidencia.png) · [PDF de ejemplo](docs/recibo-simulacion.pdf)
+## Qué hace
 
-Los patrones de organización se contrastaron con [OpenCharts](https://github.com/dylanpersonguy/OpenCharts), [Dockview](https://dockview.dev/docs/overview/introduction/) y [comentarios de diseño sobre terminales en Reddit](https://www.reddit.com/r/UI_Design/comments/1whrvrw/feedback_on_a_darkmode_crypto_trading_dashboard/). Las ventanas usan [dialog](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog). Las fuentes locales son Manrope y JetBrains Mono de [Fontsource](https://fontsource.org/), con sus licencias en [static/fonts](piloto/static/fonts).
+| Sección | Para qué sirve |
+| --- | --- |
+| Terminal | Gráfico en velas con indicadores, comparación con otro activo y niveles de precio. Al lado, la orden con su costo real. |
+| Gráficos | Hasta nueve activos a la vez. |
+| Mercado | Resumen del día, mapa de calor por sector, filtro de empresas y el catálogo de Wallbit con su precio oficial. |
+| Cartera | Patrimonio, posiciones, costo promedio, ganancia y movimientos leídos de la API de Wallbit. |
+| Agente | Revisa un activo en seis pasos: precios, tendencia, riesgo, empresa, costos y controles. Puede decir que no. |
+| Laboratorio | Compara activos, prueba estrategias y aportes mensuales con precios del pasado, comisión incluida. |
+| Calendario | Datos económicos, resultados de empresas y tasas del Tesoro. |
 
-- **Simula.** Elige el presupuesto, el umbral y uno de cuatro escenarios, incluido un corte después de enviar.
-- **Revisa.** El plan muestra activo, precio de referencia, desembolso, comisión y vencimiento. El estimador muestra el costo en USD y en PEN cuando hay tipo de cambio.
-- **Opera.** En simulación las operaciones son ficticias. En modo guiado, el usuario opera en la app de Wallbit y puede seguir en Proofline la evidencia disponible. La ejecución directa requiere permiso `trade`, configuración local y confirmación de un plan vigente. [Permisos de la API](https://developer.wallbit.io/docs/api-reference/authentication)
-- **Verifica.** Consulta la evidencia de cada orden, las discrepancias y la última cotización. El sello se traza con la huella de la bitácora incluida en el recibo. Guarda un PDF con el diálogo de impresión o descarga las operaciones como CSV.
+La calculadora, las alertas, las noticias, las bolsas del mundo y el cambio a soles se abren en un panel lateral que no tapa nada. También se desprenden como ventanas que se alinean, se ordenan y recuerdan su lugar.
 
-## Empezar en Windows
+![Ventanas de trabajo](docs/capturas/ventanas.png)
 
-Python 3.12 es la versión verificada en CI. Para probar una sesión aislada, inicia la demostración:
+![Mercado](docs/capturas/mercado.png)
+
+## De dónde salen los datos
+
+| Fuente | Qué entrega |
+| --- | --- |
+| [Wallbit](https://developer.wallbit.io/docs) | Saldos, inversiones, movimientos, comisiones, catálogo y precio oficial |
+| Yahoo Finance | Gráficos, noticias y empresas, con hasta 15 minutos de retraso |
+| SEC | Informes oficiales de las empresas |
+| Forex Factory | Calendario económico |
+
+Si una fuente no responde, Proofline lo dice. Nunca rellena con datos inventados.
+
+## Tu clave y tu dinero
+
+- **En la web**, la clave queda en tu pestaña y se borra al cerrarla. Viaja cifrada solo para consultar Wallbit: no se guarda ni se registra. Desde la web no se puede enviar una orden.
+- **En tu equipo**, la clave se guarda en el almacén seguro del sistema.
+- Con una clave de solo lectura, la compra la confirmas tú en la app de Wallbit y Proofline comprueba que apareció en tu historial.
+- Las consultas se reintentan. Las órdenes **nunca**: Wallbit no ofrece claves de idempotencia y repetir un envío podría comprar dos veces.
+- Si Wallbit pide una pausa por exceso de consultas, Proofline la respeta.
+
+Más detalle en [seguridad](docs/SEGURIDAD.md) y [privacidad](docs/PRIVACIDAD.md).
+
+## Usarla en tu equipo
+
+Con Windows y Python 3.12:
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install --require-hashes -r requirements.txt
-.venv\Scripts\python -m piloto demo
+.venv\Scripts\python -m piloto panel
 ```
 
-La demostración abre `http://127.0.0.1:8766` con almacenamiento temporal, conexión a Wallbit bloqueada y fondos ficticios. Puede consultar cotizaciones públicas. La terminal es la vista inicial. Para volver a la edición local persistente y conectar una clave `read` desde el panel, ejecuta `.venv\Scripts\python -m piloto panel` y abre `http://127.0.0.1:8765`. Para recoger cambios de esta versión, reinicia una instancia antigua una vez resueltas sus órdenes pendientes.
+Abre `http://127.0.0.1:8765` y conecta una clave de solo lectura del [panel de desarrolladores de Wallbit](https://developer.wallbit.io/dashboard).
 
-El instalador por usuario se compila con:
+Atajos: `Ctrl K` busca o recibe una orden escrita («compra 5 de NVDA»), `B` compra, `S` vende, `?` muestra el resto.
 
-```powershell
-.venv\Scripts\python -m pip install pyinstaller==6.22.3
-.\windows\build.ps1
-```
-
-Abre `dist/Proofline-Instalador.exe`. Crea accesos a Proofline y a la demostración en el menú Inicio y conserva los datos separados del ejecutable. El archivo SHA-256 acompaña al instalador. La distribución pública requiere firma, validación de seguridad independiente, beta y revisión legal y comercial.
-
-## Verificación y pruebas
+## Pruebas
 
 ```powershell
 .venv\Scripts\python -m pytest -q tests
@@ -49,12 +72,13 @@ Abre `dist/Proofline-Instalador.exe`. Crea accesos a Proofline y a la demostraci
 .venv\Scripts\python -m pytest -q browser
 ```
 
-Las pruebas de navegador levantan un servidor aislado con SQLite temporal. Cubren análisis, vigencia del plan, compra simulada, evidencia, pausa, CSV, impresión, venta, rechazo, modo móvil y conexión del diálogo por teclado. Para usar Chrome ya instalado, define `PROOFLINE_BROWSER_CHANNEL=chrome` en la sesión de prueba.
+Las de navegador recorren las ocho pantallas en cinco tamaños, las ventanas, la reconexión, el teclado y la privacidad de la clave. Imitan a Wallbit y al mercado para no depender de internet ni tocar una cuenta real.
 
-La estrategia de reglas obtuvo **13,6 %** anualizado en el backtest sin comisión frente a **14,6 %** de SPY. Con 0,4 % por operación fueron **7,8 %** y **14,5 %**, respectivamente. El ejercicio es histórico y usa los precios publicados por Yahoo Finance. [Estudio de aportes y rebalanceo](docs/VALIDACION-APORTES.md)
+## Límites
 
-**Límites operativos.** La vigilancia local depende del proceso, de los datos y del horario de mercado. Una orden pendiente o con diferencias puede requerir revisión en Wallbit. La primera ejecución con dinero real del flujo actual sigue pendiente de validación. Las órdenes STOP se mantienen fuera del panel hasta confirmar fracciones y cancelación con el proveedor. [Evaluación de STOP](docs/ORDENES-STOP.md)
+- Invertir puede hacerte perder dinero. Los resultados del pasado no garantizan los futuros.
+- Falta validar la primera compra con dinero real de principio a fin.
+- En la web, la SEC rechaza a los servidores en la nube: los informes se abren con un enlace.
+- Las alertas funcionan mientras Proofline está abierto.
 
-[Seguridad y amenazas](docs/SEGURIDAD.md) · [Privacidad](docs/PRIVACIDAD.md) · [Soporte e incidentes](docs/SOPORTE.md) · [Integración con Wallbit](docs/APORTE_WALLBIT.md)
-
-Para clientes MCP, inicia el panel y usa `python -m piloto mcp`. El servidor MCP ofrece consulta, análisis, recibos y freno.
+Gráficos con [Lightweight Charts](https://www.tradingview.com/lightweight-charts/) de TradingView (Apache 2.0). Letra Manrope (OFL).

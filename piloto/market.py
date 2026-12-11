@@ -123,7 +123,11 @@ def is_stale(q: dict | None) -> bool:
     if not q:
         return True
     at = q.get("at")
-    return bool(at and is_open() and datetime.now(timezone.utc) - datetime.fromisoformat(at) > FRESH)
+    try:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(at)
+    except (TypeError, ValueError):
+        return True
+    return age < -timedelta(seconds=30) or age > (FRESH if is_open() else timedelta(days=5))
 
 
 async def snapshot(symbols: tuple[str, ...]) -> dict[str, dict | None]:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sys
@@ -9,23 +10,8 @@ from urllib.parse import urlparse
 
 ROOT = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Proofline"
         if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent)
-ENV_FILE = ROOT / ".env"
 OFFICIAL_HOST = "api.wallbit.io"
 VAULT = ("Proofline", "wallbit")  # entrada en el almacén seguro del sistema
-
-
-def load_env(path: Path = ENV_FILE) -> None:
-    """Lee .env sin pisar variables ya definidas en el sistema."""
-    if not path.exists():
-        return
-    for raw in path.read_text(encoding="utf-8-sig").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        value = value.strip().strip('"').strip("'")
-        if value:
-            os.environ.setdefault(key.strip(), value)
 
 
 # ---------- clave ----------
@@ -43,26 +29,30 @@ def vault_set(key: str) -> None:
 
 
 def vault_delete() -> None:
-    try:
-        import keyring
+    import keyring
+    if keyring.get_password(*VAULT):
         keyring.delete_password(*VAULT)
-    except Exception:
-        pass
+    if keyring.get_password(*VAULT):
+        raise RuntimeError("No se pudo retirar la credencial.")
 
 
 def find_key() -> tuple[str, str]:
-    """(clave, origen). Prefiere el almacén seguro del sistema; luego entorno y archivo."""
+    """(clave, origen). Primero el almacén seguro; si no hay, el archivo privado que la persona indicó en .env."""
     if key := vault_get():
         return key, "almacén seguro"
-    if key := os.environ.get("WALLBIT_API_KEY", "").strip():
-        return key, "archivo .env"
-    file = os.environ.get("WALLBIT_API_KEY_FILE", "").strip()
-    path = ROOT / file  # una ruta absoluta reemplaza a ROOT
-    if not file or not path.is_file():
-        return "", ""
-    text = path.read_text(encoding="utf-8-sig", errors="ignore").strip()
-    found = re.search(r"wlb_\w+", text)  # el archivo puede traer texto alrededor de la clave
-    return (found.group(0) if found else text), f"archivo {path.name}"
+    name = os.environ.get("WALLBIT_API_KEY_FILE", "").strip()
+    if not name and (env := ROOT / ".env").is_file():
+        for line in env.read_text(encoding="utf-8-sig").splitlines():
+            k, _, v = line.partition("=")
+            if k.strip() == "WALLBIT_API_KEY_FILE":
+                name = v.strip()
+    path = ROOT / name if name else None
+    if path and path.is_file():
+        text = path.read_text(encoding="utf-8-sig")
+        found = re.search(r"wlb_[A-Za-z0-9_.\-]{16,}", text)
+        if found:
+            return found.group(0), "archivo privado"
+    return "", ""
 
 
 def _base_url() -> str:
@@ -87,11 +77,18 @@ class Config:
     def __repr__(self) -> str:  # la clave nunca aparece en registros ni errores
         return f"Config(live={self.live}, hard_cap={self.hard_cap}, symbols={self.symbols})"
 
+    def account_path(self) -> Path:
+        """Una credencial nueva nunca hereda órdenes ni decisiones de otra sesión."""
+        if not self.api_key:
+            suffix = "desconectado"
+        else:
+            suffix = hashlib.sha256(self.api_key.encode()).hexdigest()[:24]
+        return self.db_path.with_name(f"{self.db_path.stem}-{suffix}.db")
+
     @classmethod
     def load(cls) -> "Config":
         if getattr(sys, "frozen", False):
             ROOT.mkdir(parents=True, exist_ok=True)
-        load_env()
         symbols = tuple(s.strip().upper() for s in os.environ.get("PILOTO_SYMBOLS", "SPY,QQQ,SGOV").split(",") if s.strip())
         key, source = find_key()
         return cls(api_key=key, base_url=_base_url(), live=os.environ.get("PILOTO_LIVE", "0").strip() == "1",

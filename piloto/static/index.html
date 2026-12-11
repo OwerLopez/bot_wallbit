@@ -4,246 +4,67 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="token" content="__TOKEN__">
+  <meta name="edicion" content="__EDICION__">
   <meta name="color-scheme" content="dark">
-  <title>Proofline — Terminal de inversión verificable</title>
-  <link rel="stylesheet" href="/static/app.css">
-  <script src="/static/terminal.js" defer></script>
-  <script src="/static/app.js" defer></script>
+  <meta name="theme-color" content="#080b15">
+  <meta name="description" content="Terminal de inversión para cuentas de Wallbit: precios, riesgo y comprobación de cada operación.">
+  <title>Proofline</title>
+  <link rel="icon" href="/static/icono.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/vistas.css">
+  <link rel="stylesheet" href="/static/css/ventanas.css">
+  <script type="module" src="/static/js/main.js"></script>
 </head>
-<body>
-<a class="skip" href="#workspace">Ir al simulador y al panel</a>
-<div class="terminal-shell">
-  <header class="topbar">
-    <a class="brand" href="#workspace" aria-label="Proofline, terminal">
-      <svg viewBox="0 0 36 36" width="38" height="38" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="11"/><path d="M12 25V11h8a4 4 0 0 1 0 8h-8m4 4h8"/></svg>
-      <span>Proofline<small>Terminal de inversión</small></span>
-    </a>
-    <nav class="quicknav" aria-label="Accesos de la terminal">
-      <button class="quicklink is-primary" type="button" data-focus="chart-title"><span aria-hidden="true">◫</span> Terminal</button>
-      <button class="quicklink" type="button" data-dialog="market-dialog"><span aria-hidden="true">⌁</span> Mercados</button>
-      <button class="quicklink" type="button" data-dialog="receipt-dialog"><span aria-hidden="true">◇</span> Recibo</button>
-      <button class="quicklink mobile-order" type="button" data-focus="mandate-title">Orden</button>
-    </nav>
-    <div class="top-actions">
-      <div class="switch" role="group" aria-label="Entorno de inversión">
-        <button type="button" id="mode-sim" aria-pressed="true">Simulación</button>
-        <button type="button" id="mode-real" aria-pressed="false">Wallbit real</button>
-      </div>
-      <button class="button quiet connect-button" id="connect-open" type="button"><span class="connection-light" aria-hidden="true"></span><span id="connect-label">Conectar Wallbit</span></button>
-    </div>
+<body data-tone="flat">
+<div class="aurora" aria-hidden="true"></div>
+<a class="skip" href="#main">Ir al contenido</a>
+<div class="app">
+  <nav class="rail" aria-label="Secciones">
+    <a class="brand" href="#terminal" aria-label="Proofline, inicio"><svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true"><path class="b1" d="M6 27l8-9 6 5L34 8"/><path class="b2" d="M25 8h9v9"/><path class="b3" d="M6 34h28"/></svg></a>
+    <div id="rail" class="rail-list"></div>
+    <button type="button" class="rail-btn more-tab" id="more"><span>Más</span></button>
+  </nav>
+  <header class="top">
+    <strong class="wordmark">Proofline</strong>
+    <button type="button" class="search" id="search"><span>Busca un activo o escribe «compra 5 de NVDA»</span><kbd>Ctrl K</kbd></button>
+    <div class="clock" id="clock" role="status"></div>
+    <button type="button" class="account-btn" id="account-btn"><i></i><span><b>Conectar Wallbit</b></span></button>
   </header>
-
-  <main id="workspace" class="workspace" aria-label="Terminal Proofline" tabindex="-1">
-    <div class="modebar">
-      <div class="mode-banner" id="mode-banner">
-        <span class="mode-light" aria-hidden="true"></span><strong id="mode-label">Simulación · dinero ficticio</strong>
-        <span id="mode-description">Puedes practicar sin conectar tu cuenta.</span>
-      </div>
-      <div class="status-banner" id="engine-status" role="status" aria-live="polite" aria-atomic="true">
-        <strong id="engine-state">Cargando</strong><span id="engine-message">Consultando el entorno.</span>
-      </div>
-      <button class="mini-action status-action" type="button" data-dialog="status-dialog" aria-label="Abrir detalle del estado">Detalle</button>
-    </div>
-    <p id="action-error" class="notice error" role="alert" hidden></p>
-
-    <div class="overview" aria-label="Resumen de la cuenta">
-      <article class="metric"><span class="metric-glyph" aria-hidden="true">↓</span><p>Disponible para invertir</p><strong id="metric-cash">—</strong><small id="metric-cash-note">Consultando saldo</small></article>
-      <article class="metric"><span class="metric-glyph" aria-hidden="true">⊞</span><p>Cuenta corriente</p><strong id="metric-checking">—</strong><small id="metric-env">Simulación</small></article>
-      <article class="metric"><span class="metric-glyph" aria-hidden="true">⌁</span><p>Valor de posiciones</p><strong id="metric-value">—</strong><small id="metric-value-note">A precios disponibles</small></article>
-      <article class="metric"><span class="metric-glyph" aria-hidden="true">≡</span><p>Órdenes por confirmar</p><strong id="metric-orders">—</strong><small id="metric-reserved">Por consultar</small></article>
-    </div>
-
-    <div class="desk-layout">
-      <aside class="panel left-desk" aria-labelledby="watchlist-title">
-        <header class="widget-head">
-          <div><p class="section-kicker">Mercado</p><h2 id="watchlist-title">Seguimiento</h2></div>
-          <button type="button" class="icon-button" data-dialog="market-dialog" aria-label="Abrir catálogo de activos" title="Abrir catálogo">↗</button>
-        </header>
-        <div id="watchlist" class="watchlist" role="group" aria-label="Activos del panel"><p class="muted small">Consultando activos.</p></div>
-        <section class="sidebar-section" aria-labelledby="quote-title">
-          <h3 id="quote-title">Ficha del activo</h3>
-          <dl id="signal-details" class="data-list"></dl>
-        </section>
-        <section class="sidebar-session">
-          <span class="session-light" aria-hidden="true"></span>
-          <div><strong id="market-session">Consultando horario</strong><small id="session-caption">Horario de la práctica</small></div>
-        </section>
-        <aside class="guide-card">
-          <img src="/static/portada.webp" alt="" width="768" height="512" loading="lazy">
-          <div><span>Guía de Proofline</span><button type="button" class="button quiet" data-dialog="guide-dialog">Ver demostración <span aria-hidden="true">▶</span></button></div>
-        </aside>
-      </aside>
-
-      <div class="center-desk">
-        <div id="chart-slot" class="chart-slot">
-          <section id="chart-panel" class="panel chart-panel" aria-labelledby="chart-title">
-            <div class="chart-header">
-              <div class="chart-headline"><p class="section-kicker" id="chart-title" tabindex="-1">Cotización y gráfico</p><strong id="chart-price" class="chart-price">—</strong><span id="chart-change" class="chip" hidden></span>
-                <span id="chart-asset" class="chart-asset">Activo seleccionado</span></div>
-              <button type="button" id="chart-expand" class="icon-button" aria-haspopup="dialog" aria-label="Ampliar gráfico" title="Ampliar gráfico">⛶</button>
-            </div>
-            <div class="chart-tools">
-              <div id="chart-ranges" class="chart-ranges" role="group" aria-label="Sesiones del gráfico">
-                <button type="button" data-range="5" aria-pressed="false">5</button><button type="button" data-range="20" aria-pressed="true">20</button><button type="button" data-range="60" aria-pressed="false">60</button><button type="button" data-range="120" aria-pressed="false">120</button>
-              </div>
-              <span id="desk-session" class="source-chip">Precios de referencia</span>
-            </div>
-            <div id="chart" class="chart"><p class="muted">Esperando la serie diaria.</p></div>
-            <label id="chart-inspect" class="chart-inspect" hidden><span class="visually-hidden">Explorar cierres</span><input id="chart-slider" type="range" min="1" max="20" value="20" aria-describedby="chart-point"><output id="chart-point" for="chart-slider"></output></label>
-            <p class="muted small" id="chart-source">Consultando precios y cierres diarios.</p>
-            <dl id="chart-details" class="data-list"></dl>
-          </section>
-        </div>
-
-        <section class="panel activity-panel" aria-label="Resumen de cartera y actividad">
-          <div class="activity-top">
-            <div class="desk-tabs" role="tablist" aria-label="Panel de actividad">
-              <button id="tab-account" type="button" role="tab" aria-selected="true" aria-controls="view-account">Cartera</button>
-              <button id="tab-orders" type="button" role="tab" aria-selected="false" aria-controls="view-orders" tabindex="-1">Órdenes <span id="orders-count" hidden></span></button>
-              <button id="tab-watch" type="button" role="tab" aria-selected="false" aria-controls="view-watch" tabindex="-1">Riesgo</button>
-              <button id="tab-notes" type="button" role="tab" aria-selected="false" aria-controls="view-notes" tabindex="-1">Bitácora</button>
-            </div>
-            <button id="csv" type="button" class="mini-action" disabled>Exportar CSV <span aria-hidden="true">↓</span></button>
-          </div>
-          <div class="activity-scroll">
-            <div id="view-account" class="activity-view account-view" role="tabpanel" aria-labelledby="tab-account" tabindex="0">
-              <div><header class="subhead"><h3>Cuenta de inversión</h3><span id="account-tag" class="chip">Simulación</span></header><dl id="account-details" class="data-list"></dl><ul id="holdings" class="plain-list"></ul></div>
-              <div id="position-box" class="position-box" hidden><h3>Posición del mandato</h3><dl id="position-details" class="data-list"></dl></div>
-              <div id="empty-position" class="position-empty"><span aria-hidden="true">◇</span><div><strong>Sin posición activa</strong><p>La posición aparecerá después de ejecutar un plan.</p></div></div>
-            </div>
-            <div id="view-orders" class="activity-view" role="tabpanel" aria-labelledby="tab-orders" tabindex="0" hidden>
-              <div class="subhead"><h3>Operaciones del mandato</h3><button type="button" class="mini-action" data-dialog="receipt-dialog">Abrir recibo ↗</button></div>
-              <div id="operations"><p class="muted">Las operaciones aparecerán al ejecutar un plan.</p></div>
-            </div>
-            <div id="view-watch" class="activity-view" role="tabpanel" aria-labelledby="tab-watch" tabindex="0" hidden>
-              <header class="subhead"><h3>Vigilancia de la posición</h3><span id="watch-tag" class="chip">En espera</span></header>
-              <p id="watch-note" class="muted small">La vigilancia aparece al confirmar una posición.</p><dl id="watch-details" class="data-list"></dl>
-              <ul id="divergences" class="plain-list alert-list" hidden></ul>
-            </div>
-            <div id="view-notes" class="activity-view" role="tabpanel" aria-labelledby="tab-notes" tabindex="0" hidden>
-              <h3>Eventos registrados</h3><ol id="events" class="timeline"></ol>
-              <details id="desk-news" class="field-details" hidden><summary>Titulares del último análisis</summary><ul id="news-list" class="plain-list"></ul></details>
-            </div>
-          </div>
-        </section>
-      </div>
-      <aside class="panel trade-desk" aria-labelledby="mandate-title">
-        <header class="widget-head trade-head"><div><p class="section-kicker">Control de la operación</p><h2 id="mandate-title" tabindex="-1">Orden</h2></div>
-          <button type="button" class="icon-button" data-dialog="settings-dialog" aria-label="Configurar simulación" title="Configurar simulación" id="sim-settings-open">⚙</button>
-        </header>
-        <ol class="journey" aria-label="Etapas">
-          <li id="step-plan" aria-current="step">Simular</li><li id="step-review">Revisar</li>
-          <li id="step-execute"><span id="step-name">Operar</span></li><li id="step-verify">Verificar</li>
-        </ol>
-        <div class="trade-scroll">
-          <form id="mandate-form">
-            <div class="amount-field"><label for="amount">Presupuesto</label><div class="amount-input"><span aria-hidden="true">$</span>
-              <input id="amount" type="number" inputmode="decimal" min="2" step="0.01" value="25" required><span aria-hidden="true">USD</span></div></div>
-            <div class="amount-presets" role="group" aria-label="Presupuestos rápidos">
-              <button type="button" data-budget="10" aria-pressed="false">$10</button><button type="button" data-budget="25" aria-pressed="true">$25</button><button type="button" data-budget="50" aria-pressed="false">$50</button><button type="button" data-budget="100" aria-pressed="false">$100</button>
-            </div>
-            <label class="loss-field" for="loss"><span>Umbral (%)</span><input id="loss" type="number" inputmode="decimal" min="1" max="10" step="0.1" value="4" aria-describedby="loss-help" required></label>
-            <p class="visually-hidden" id="loss-help">El umbral se vigila con cotizaciones. El precio de salida puede variar.</p>
-            <label class="checkbox"><input id="fund" type="checkbox" checked><span id="fund-label">Permitir traspaso de saldo ficticio a inversión</span></label>
-            <details class="field-details note-field"><summary>Nota del mandato</summary><label for="mandate-note"><span class="visually-hidden">Nota del mandato</span><input id="mandate-note" type="text" maxlength="200"></label></details>
-            <button id="analyze" class="button primary order-cta" type="submit" disabled>Simular operación <span aria-hidden="true">↗</span></button>
-          </form>
-          <section class="ticket-review" aria-labelledby="review-title">
-            <header class="subhead"><h3 id="review-title">Plan de inversión</h3><span id="plan-expires" class="chip" hidden></span></header>
-            <div id="plan-details"><p class="small muted">Simula para revisar el activo y el desembolso previsto.</p></div>
-            <div class="actions" id="confirm-actions" hidden>
-              <label id="confirm-label" for="real-confirm" hidden>Escribe INVERTIR para aprobar este plan<input id="real-confirm" autocomplete="off" maxlength="20"></label>
-              <button id="execute" class="button primary order-cta" type="button" disabled>Ejecutar en simulación</button>
-              <button id="assist" class="button primary order-cta" type="button" hidden>Preparar compra en Wallbit</button>
-            </div>
-          </section>
-          <details class="field-details cost-box">
-            <summary>Detalle de costos · USD y PEN</summary><dl class="data-list" id="cost-details"><dt>Estimación</dt><dd>Por consultar</dd></dl>
-            <p id="cost-note" class="small muted">El tipo de cambio es informativo.</p>
-          </details>
-        </div>
-        <div class="trade-controls" aria-label="Controles de vigilancia">
-          <button id="pause" type="button" class="button quiet" aria-pressed="false" disabled>Pausar órdenes</button><button id="stop" type="button" class="button quiet" disabled>Detener vigilancia</button>
-          <button id="sell" type="button" class="button danger" hidden>Vender en simulación</button>
-        </div>
-      </aside>
-    </div>
+  <div class="tape" aria-label="Mercados"><div class="tape-run" id="tape-run"></div></div>
+  <p class="offline" id="offline" role="alert" hidden>Se perdió la conexión con Proofline. Reconectando…</p>
+  <main id="main" tabindex="-1">
+    <section class="view terminal" id="view-terminal"></section>
+    <section class="view" id="view-graficos" hidden></section>
+    <section class="view" id="view-mercado" hidden></section>
+    <section class="view" id="view-cartera" hidden></section>
+    <section class="view" id="view-agente" hidden></section>
+    <section class="view" id="view-laboratorio" hidden></section>
+    <section class="view" id="view-calendario" hidden></section>
+    <section class="view" id="view-conexion" hidden></section>
   </main>
-  <footer class="terminal-footer"><span>Proofline · Herramienta independiente de Wallbit</span><span>Las cifras de mercado son de referencia.</span></footer>
+  <aside class="tool-panel" id="tool-panel" hidden></aside>
+  <nav class="toolbar" aria-label="Herramientas"><div id="toolbar-list"></div><button type="button" class="tool-btn" id="help" aria-label="Atajos y ayuda" data-tip="Atajos y ayuda"></button></nav>
+  <footer class="status"><span id="link" class="link"><i></i><span>Conectando</span></span><button type="button" class="next" id="next" hidden></button><div class="tasks" id="tasks"></div><span class="push">Precios con hasta 15 min de retraso. Independiente de Wallbit. Invertir puede hacerte perder dinero.</span></footer>
 </div>
+<div id="windows"></div>
+<div id="snap" class="snap" hidden></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
 
-<dialog id="status-dialog" aria-labelledby="status-title">
-  <section class="dialog-body">
-    <header class="widget-head float-header"><div><p class="section-kicker">Operación</p><h2 id="status-title">Estado de la ejecución</h2></div><button type="button" class="icon-button" aria-label="Cerrar estado" data-dismiss>×</button></header>
-    <div data-current-status role="status"><strong data-status-phase>Cargando</strong><p data-status-message class="muted">Consultando el entorno.</p></div>
-  </section>
+<dialog id="palette" class="palette" aria-label="Buscar">
+  <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" placeholder="Busca o escribe una orden: analiza TSLA, compara SPY QQQ, alerta NVDA 150" autocomplete="off" spellcheck="false">
+  <ul id="palette-list" role="listbox"></ul>
 </dialog>
 
-<dialog id="market-dialog" class="float-wide" aria-labelledby="market-title">
-  <section class="dialog-body">
-    <header class="widget-head float-header"><div><p class="section-kicker">Instrumentos</p><h2 id="market-title">Catálogo de mercado</h2></div>
-      <div class="actions"><button id="refresh-market" class="button quiet" type="button">Actualizar</button><button type="button" class="icon-button" aria-label="Cerrar catálogo" data-dismiss>×</button></div>
-    </header>
-    <div id="market-list" class="market-grid"><p class="muted">Consultando activos disponibles…</p></div>
-  </section>
+<dialog id="connect" class="modal" aria-labelledby="connect-title">
+  <header><h2 id="connect-title">Conecta tu cuenta de Wallbit</h2><button type="button" class="win-btn" data-close aria-label="Cerrar">✕</button></header>
+  <form id="connect-form" autocomplete="off">
+    <p>Crea una clave de <b>solo lectura</b> en el <a href="https://developer.wallbit.io/dashboard" target="_blank" rel="noopener noreferrer">panel de desarrolladores de Wallbit</a> y pégala aquí. Con ella Proofline puede ver tu cuenta, pero no mover tu dinero.</p>
+    <label class="field"><span>Clave de Wallbit</span><input id="connect-key" type="password" minlength="20" maxlength="300" autocomplete="off" spellcheck="false" required></label>
+    <p class="hint" id="connect-where"></p>
+    <p class="note bad" id="connect-error" role="alert" hidden></p>
+    <button class="btn primary wide" id="connect-go">Conectar</button>
+    <p class="hint">Proofline es independiente: no es un producto de Wallbit.</p>
+  </form>
 </dialog>
-
-<dialog id="chart-dialog" class="float-chart" aria-labelledby="focus-chart-title">
-  <section class="dialog-body">
-    <header class="widget-head float-header"><div><p class="section-kicker">Mercado</p><h2 id="focus-chart-title">Vista ampliada del gráfico</h2></div><button type="button" class="icon-button" aria-label="Cerrar gráfico ampliado" data-dismiss>×</button></header>
-    <div id="chart-overlay-slot"></div>
-  </section>
-</dialog>
-
-<dialog id="receipt-dialog" class="float-receipt" aria-labelledby="receipt-title">
-  <section id="receipt-card" class="dialog-body receipt-card">
-    <header class="widget-head float-header"><div><p class="section-kicker">Evidencia de ejecución</p><h2 id="receipt-title">Sello del recibo</h2></div><button type="button" class="icon-button" aria-label="Cerrar recibo" data-dismiss>×</button></header>
-    <div id="seal" class="seal" data-seal="waiting" aria-hidden="true">
-      <svg viewBox="0 0 200 200" width="200" height="200"><circle cx="100" cy="100" r="92" class="seal-border"/><circle cx="100" cy="100" r="77" class="seal-border seal-inner"/><g id="seal-lines"></g><path d="m79 100 14 14 29-31" class="seal-check" pathLength="100"/></svg>
-    </div>
-    <p id="seal-state" class="muted">En espera de una ejecución verificable.</p>
-    <code id="seal-hash" class="hash" hidden></code>
-    <div class="actions center"><button id="print-receipt" type="button" class="button primary" disabled>Imprimir o guardar PDF</button></div>
-  </section>
-</dialog>
-
-<dialog id="settings-dialog" aria-labelledby="settings-title">
-  <section class="dialog-body">
-    <header class="widget-head float-header"><div><p class="section-kicker">Dinero ficticio</p><h2 id="settings-title">Ajustes de simulación</h2></div><button type="button" class="icon-button" aria-label="Cerrar ajustes" data-dismiss>×</button></header>
-    <form id="reset-form" class="form-grid">
-      <label for="scenario">Escenario<select id="scenario">
-        <option value="normal">Ejecución normal</option><option value="rechazo">Orden rechazada</option><option value="parcial">Ejecución parcial</option><option value="corte">Corte de conexión</option>
-      </select></label>
-      <label for="sim-cash">Saldo ficticio (USD)<input id="sim-cash" type="number" min="10" max="100000" step="0.01" value="500" required></label>
-      <button id="reset" type="submit" class="button primary">Reiniciar práctica</button>
-    </form>
-  </section>
-</dialog>
-
-<dialog id="guide-dialog" class="float-guide" aria-labelledby="guide-title">
-  <section class="dialog-body">
-    <header class="widget-head float-header"><div><p class="section-kicker">Recorrido de la terminal</p><h2 id="guide-title">De la orden al recibo</h2></div><button type="button" class="icon-button" aria-label="Cerrar demostración" data-dismiss>×</button></header>
-    <figure class="guide-media">
-      <video id="hero-film" poster="/static/portada.webp" preload="none" muted playsinline aria-label="Animación del sello de Proofline"><source src="/static/portada.mp4" type="video/mp4"></video>
-      <figcaption><button id="film-control" class="button quiet" type="button" aria-controls="hero-film">Ver animación</button></figcaption>
-    </figure>
-    <p class="muted small">Define un presupuesto, revisa el plan, ejecuta en simulación y abre el recibo para comprobar la evidencia.</p>
-  </section>
-</dialog>
-
-<dialog id="connection-dialog" aria-labelledby="connection-title">
-  <section class="dialog-body">
-    <header class="widget-head float-header"><h2 id="connection-title">Conectar Wallbit</h2><button id="connect-close" class="icon-button" type="button" aria-label="Cerrar conexión">×</button></header>
-    <p class="muted" id="connection-state"></p>
-    <form id="connect-form">
-      <label for="api-key">Clave del agente<input id="api-key" type="password" minlength="20" maxlength="300" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
-      <p class="small muted">Usa una clave de lectura del <a href="https://developer.wallbit.io/dashboard" target="_blank" rel="noopener noreferrer">panel de Wallbit</a>. Proofline la guarda en el almacén seguro del equipo.</p>
-      <p role="alert" id="connection-error" class="notice error" hidden></p>
-      <div class="actions"><button id="connect-submit" class="button primary" type="submit">Conectar</button><button id="disconnect" class="button danger" type="button" hidden>Desconectar</button></div>
-    </form>
-  </section>
-</dialog>
-
-<section id="print-sheet" class="print-sheet" aria-label="Recibo imprimible"></section>
 </body>
 </html>

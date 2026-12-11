@@ -7,15 +7,7 @@ import os
 import sys
 from dataclasses import replace
 
-from .config import ENV_FILE, Config, vault_set
-
-
-def _save(values: dict[str, str]) -> None:
-    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
-    lines = ENV_FILE.read_text(encoding="utf-8-sig").splitlines() if ENV_FILE.exists() else []
-    out = [line for line in lines if line.split("=", 1)[0].strip() not in values]
-    out += [f"{k}={v}" for k, v in values.items()]
-    ENV_FILE.write_text("\n".join(out) + "\n", encoding="utf-8")
+from .config import Config, vault_set
 
 
 def connect() -> None:
@@ -31,10 +23,14 @@ def connect() -> None:
     except ValueError:
         sys.exit("El tope debe ser un número.")
     live = input("¿Permitir órdenes con dinero real? Escribe SI para aceptar [no]: ").strip().upper() in ("SI", "SÍ")
-    vault_set(key)
-    _save({"PILOTO_HARD_CAP_USD": cap, "PILOTO_LIVE": "1" if live else "0"})
-    print("\nClave guardada en el almacén seguro de tu sistema. Comprobando...\n")
+    if not 2 <= float(cap) <= 1_000_000:
+        sys.exit("El tope debe estar entre 2 y 1 000 000 USD.")
+    print("Comprobando acceso antes de guardar la clave…")
     asyncio.run(check(replace(Config.load(), api_key=key, hard_cap=float(cap), live=live)))
+    vault_set(key)
+    os.environ["PILOTO_HARD_CAP_USD"] = cap
+    os.environ["PILOTO_LIVE"] = "1" if live else "0"
+    print("Clave guardada. El tope y el permiso de envío se aplican a esta sesión.")
     panel()
 
 
@@ -80,6 +76,7 @@ async def check(cfg: Config) -> None:
         sys.exit("Falta la clave. Ejecuta: python -m piloto conectar")
     api = Wallbit(cfg.api_key, cfg.base_url)
     try:
+        await api.trade_page(1)
         holdings = await api.holdings()
         print(f"  Cuenta corriente : ${await api.checking():,.2f}")
         print(f"  Para invertir    : ${holdings.get('USD', 0):,.2f}")

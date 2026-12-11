@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from .journal import Duplicate, Journal
 from .wallbit import AmbiguousWrite, Wallbit, WallbitError
@@ -36,19 +36,25 @@ def _code(tx: dict, side: str) -> str:
 def read_tx(tx: dict) -> dict:
     """Extrae lo que Wallbit entregue de una transacción. Lo ausente queda en None."""
     info = tx.get("trade_info") or {}
+    if not isinstance(info, dict):
+        raise WallbitError("Detalle de operación ilegible.")
     src, dst = _code(tx, "source"), _code(tx, "dest")
     stock = next((c for c in (src, dst) if c and c not in FIAT), None)
     symbol = info.get("symbol") or tx.get("symbol") or stock
     side = info.get("direction") or tx.get("direction") or (("BUY" if stock == dst else "SELL") if stock else None)
-    a, b = float(tx.get("source_amount") or 0), float(tx.get("dest_amount") or 0)
-    usd = (a if stock == dst else b) if stock else max(a, b)
+    a = Wallbit._number(tx.get("source_amount") or 0)
+    b = Wallbit._number(tx.get("dest_amount") or 0)
+    currency = (src if side == "BUY" else dst) or info.get("currency") or tx.get("currency")
+    usd = (a if side == "BUY" else b) if currency else max(a, b)
+    quantity = info.get("shares") or (b if dst == symbol else a if src == symbol else None)
     try:
         at = datetime.fromisoformat(str(tx.get("created_at")).replace("Z", "+00:00"))
         at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
     except ValueError:
         at = None
     return {"uuid": tx.get("uuid"), "symbol": symbol and str(symbol).upper(), "side": side and str(side).upper(), "usd": usd, "at": at,
-            "shares": float(info.get("shares") or 0) or None, "price": float(info.get("share_price") or 0) or None,
+            "currency": currency, "shares": Wallbit._number(quantity or 0) or None,
+            "price": Wallbit._number(info.get("share_price") or 0) or None,
             "status": str(tx.get("status", "")).upper(), "settled": info.get("settlement_date")}
 
 
@@ -92,15 +98,14 @@ class Executor:
         if bound:
             return [t for t in trades if t["uuid"] == bound]
         if order_id := intent["result"].get("order_id"):
-            if exact := [t for t in trades if t["uuid"] == order_id]:
-                return exact
+            return [t for t in trades if order_id in (t["uuid"], t.get("order_id"))]
         taken = set(intent["before"]["uuids"])
         taken |= {i["result"].get("uuid") for i in self.j.intents() if i["id"] != intent["id"]}
         by_amount = intent["amount"] is not None
         expected = intent["amount"] if by_amount else (intent["shares"] or 0) * intent["before"]["price"]
         exact = by_amount and intent["kind"] != "manual"  # a mano, la persona puede redondear
         tolerance = max(0.10, expected * (0.02 if exact else 0.15))
-        since = datetime.fromisoformat(intent["created"]) - timedelta(minutes=5)
+        since = datetime.fromisoformat(intent["created"])
         out = []
         for t in trades:
             f = read_tx(t)
@@ -123,6 +128,10 @@ class Executor:
             return self.j.intent(iid)
 
         tx, symbol, before = read_tx(found[0]), intent["symbol"], intent["before"]
+        created = datetime.fromisoformat(intent["created"])
+        expires = before.get("expires")
+        within_window = bool(tx["at"] and created <= tx["at"] <= datetime.now(timezone.utc)
+                             and (not expires or tx["at"] <= datetime.fromisoformat(expires)))
         if intent["result"].get("uuid") != tx["uuid"]:
             self.j.set_intent(iid, intent["state"], uuid=tx["uuid"])
             self.j.log("prueba", f"Transacción encontrada en Wallbit ({tx['status']})", intent=iid, uuid=tx["uuid"])
@@ -130,7 +139,7 @@ class Executor:
         sign = 1 if intent["side"] == "BUY" else -1
         delta = (holdings.get(symbol, 0.0) - before["shares"]) * sign
         cash = (before["total"] - holdings.get("USD", 0.0) - checking) * sign
-        price = tx["price"] or float((await self.api.asset(symbol)).get("price") or 0)
+        price = tx["price"] or (tx["usd"] / tx["shares"] if tx["shares"] else before.get("price", 0))
         worth = delta * price
         slack = max(0.05, worth * MARGIN)
         done, dead = tx["status"] in DONE, DEAD.get(tx["status"])
@@ -148,18 +157,27 @@ class Executor:
         fields = [
             self._field("Activo", symbol, tx["symbol"], tx["symbol"] == symbol),
             self._field("Lado", intent["side"], tx["side"], tx["side"] == intent["side"]),
-            self._field("Fecha", f"después de {intent['created']}", tx["at"] and tx["at"].isoformat(), True),
+            self._field("Moneda", "USD", tx["currency"], tx["currency"] == "USD"),
+            self._field("Fecha", f"desde {intent['created']}", tx["at"] and tx["at"].isoformat(), within_window),
+            self._field("Cantidad informada", f"{delta:.8f}", tx["shares"],
+                        bool(tx["shares"] and abs(tx["shares"] - delta) <= max(EPS, delta * 0.001))),
             self._field("Acciones en tu cuenta", f"{worth / price if price else 0:.6f}", f"{delta:.6f}",
                         not tx["shares"] or abs(tx["shares"] - delta) <= max(EPS, delta * 0.001)),
             self._field("Importe", f"${tx['usd']:.2f}", f"${worth:.2f} en acciones",
                         not done or abs(tx["usd"] - worth) <= slack),
             self._field("Efectivo", f"${worth:.2f}", f"${cash:.2f}", abs(cash - worth) <= slack),
         ]
-        if any(f["ok"] is False for f in fields):
+        if done and intent["amount"] is not None:
+            fields.append(self._field("Nominal aprobado", f"{intent['amount']:.2f}", f"{tx['usd']:.2f}",
+                                      abs(tx["usd"] - intent["amount"]) <= 0.005))
+        if done and intent["shares"] is not None:
+            fields.append(self._field("Cantidad aprobada", intent["shares"], delta,
+                                      abs(delta - intent["shares"]) <= EPS))
+        if any(f["ok"] is not True for f in fields):
             misses = intent["result"].get("misses", 0) + 1
             state = "DIVERGENT" if misses >= MISMATCH_LIMIT else intent["state"]
-            why = "No cuadra: " + ", ".join(f["campo"].lower() for f in fields if f["ok"] is False) + "."
-            self.j.set_intent(iid, state, misses=misses, evidence=fields, error=why)
+            why = "No cuadra: " + ", ".join(f["campo"].lower() for f in fields if f["ok"] is not True) + "."
+            self.j.set_intent(iid, state, verified=False, misses=misses, evidence=fields, error=why)
             if state == "DIVERGENT" and intent["state"] != "DIVERGENT":
                 self.j.log("revision", why + " No se confirma la orden.", intent=iid)
             return self.j.intent(iid)
@@ -168,7 +186,7 @@ class Executor:
         self.j.record_fill(iid, delta, usd)
         state = "FILLED" if done else dead or "PARTIAL"
         self.j.set_intent(iid, state, tx_status=tx["status"], shares=delta, usd=usd, price=usd / delta, misses=0, error="",
-                          verified=True, evidence=fields, settled=tx["settled"] or (tx["at"] and tx["at"].isoformat()),
+                          verified=done, evidence=fields, settled=tx["settled"] or (tx["at"] and tx["at"].isoformat()),
                           outlay=round(cash, 4), fee=round(max(0.0, (cash - usd) * sign), 4),
                           cash_before=before["total"], cash_after=holdings.get("USD", 0.0) + checking)
         if state != intent["state"]:

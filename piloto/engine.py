@@ -44,7 +44,7 @@ class Engine:
     def __init__(self, cfg: Config, journal: Journal | None = None, api=None, sim: bool = False):
         self.cfg, self.sim = cfg, sim
         self.live = sim or cfg.live
-        self.j = journal or Journal(cfg.db_path)
+        self.j = journal or Journal(cfg.account_path())
         self.api = api or Wallbit(cfg.api_key, cfg.base_url)
         self.ex = Executor(self.api, self.j)
         if sim:
@@ -55,6 +55,7 @@ class Engine:
         self.watch: dict = {"on": False, "since": None, "price_at": None}
         self.task: asyncio.Task | None = None
         self.analyzing = False
+        self.sync_lock = asyncio.Lock()
 
     # ---------- consultas ----------
     @property
@@ -70,6 +71,10 @@ class Engine:
             self.j.log("estado", f"{state}: {message}")
 
     async def refresh_account(self) -> dict:
+        async with self.sync_lock:
+            return await self._read_account()
+
+    async def _read_account(self) -> dict:
         if not self.linked:
             self.account = {"ok": False, "status": 401, "error": "Conecta tu cuenta de Wallbit para ver tu saldo."}
             return self.account
@@ -132,7 +137,11 @@ class Engine:
     def receipt(self) -> dict:
         m, plan = self.j.get("mandate") or {}, self.j.get("plan") or {}
         trades = [i for i in self.j.intents(m.get("id", "-")) if i["side"] in ("BUY", "SELL") and i["result"].get("shares")]
-        verified = [i for i in trades if i["side"] == "BUY" and i["result"].get("verified") and i["state"] != "DIVERGENT"]
+        purchases = [i for i in self.j.intents(m.get("id", "-")) if i["side"] == "BUY"]
+        verified = bool(purchases) and all(i["state"] == "FILLED" and i["result"].get("verified") for i in purchases)
+        verified = verified and not self.j.open_intents() and not self.j.get("divergences") and self.j.verify_chain()
+        if plan.get("ticket", {}).get("principal") and not m.get("assisted"):
+            verified = verified and any(i["kind"] == "main" for i in purchases)
         last = (self.j.events(1) or [{"hash": ""}])[0]
         keys = {"transaccion_wallbit": "uuid", "acciones": "shares", "usd": "usd", "precio": "price", "comision_usd": "fee",
                 "salio_de_tu_cuenta": "outlay", "fecha": "settled", "efectivo_antes": "cash_before", "efectivo_despues": "cash_after"}
@@ -167,22 +176,30 @@ class Engine:
         acc = await self.refresh_account()
         if not acc.get("ok"):
             raise WallbitError(acc["error"], acc.get("status"))
-        data, news = await asyncio.gather(market.snapshot(self.cfg.symbols), market.headlines())
-        decision = await committee.decide(self.cfg.symbols, data, news, mandate)
+        chosen = mandate.get("symbol")  # la persona puede elegir el activo; si no, propone el comité
+        allowed = (chosen,) if chosen else self.cfg.symbols
+        data, news = await asyncio.gather(market.snapshot(allowed), market.headlines())
+        decision = ({"fuente": "Tu elección", "simbolo": chosen, "fraccion": 1.0, "razon": "Activo elegido por ti.", "en_contra": ""}
+                    if chosen else await committee.decide(self.cfg.symbols, data, news, mandate))
         symbol = decision["simbolo"]
         asset, fee = await asyncio.gather(self.api.asset(symbol), self.api.fee_rate())
         if not self.live:  # en modo guiado compras en la app, cuya tarifa puede ser mayor que la de la API
             fee = (max(fee[0], APP_FEE), fee[1])
         second, price = data.get(symbol), float(asset.get("price") or 0)
-        verdict = review(mandate=mandate, decision=decision, symbols=self.cfg.symbols, hard_cap=self.cfg.hard_cap,
+        verdict = review(mandate=mandate, decision=decision, symbols=allowed, hard_cap=self.cfg.hard_cap,
                          invest_cash=acc["invest_cash"], checking=acc["checking"], wallbit_price=price,
                          second_price=second["price"] if second else None, fee=fee,
                          stale="El precio de la segunda fuente está atrasado" if second and not self.sim and market.is_stale(second) else "",
                          already_bought=any(i["side"] == "BUY" and i["state"] != "REJECTED" for i in self.j.intents(mandate["id"])))
+        if not self.live and verdict.approved:
+            verdict.probe, verdict.main = verdict.total, 0.0
+            verdict.fee_usd = fee_for(verdict.total, fee)
+            verdict.outlay = round(verdict.total + verdict.fee_usd, 2)
+            verdict.even_pct = round(2 * verdict.fee_usd / verdict.total * 100, 2)
         ticket = {"mandato": mandate["id"], "simbolo": symbol, "lado": "BUY", "tipo": "MARKET", "precio": price,
                   "precio_hora": now(), "segundo_precio": second and second["price"], "segundo_hora": second and second.get("at"),
                   "traspaso": verdict.funding, "prueba": verdict.probe, "principal": verdict.main, "total": verdict.total,
-                  "comision": verdict.fee_usd, "comision_pct": round(fee[0] * 100, 3), "desembolso": verdict.outlay,
+                  "canal": "sim" if self.sim else "api" if self.live else "app", "fijo": fee[1], "comision": verdict.fee_usd, "comision_pct": round(fee[0] * 100, 3), "desembolso": verdict.outlay,
                   "equilibrio_pct": verdict.even_pct, "vence": (utcnow() + timedelta(seconds=PLAN_TTL)).isoformat(timespec="seconds")}
         ticket["id"] = hashlib.sha256(json.dumps(ticket, sort_keys=True).encode()).hexdigest()[:16]
         self.j.put("plan", {"ticket": ticket, "decision": decision, "verdict": vars(verdict), "titulares": news,
@@ -195,24 +212,37 @@ class Engine:
     def _why(v: Verdict) -> str:
         return "; ".join(c["text"] for c in v.checks if not c["ok"])
 
-    async def _recheck(self, ticket: dict, amount: float) -> None:
-        """Justo antes de cada orden: lo aprobado sigue siendo cierto y cabe en el presupuesto."""
+    def _valid_window(self, ticket: dict) -> None:
         if self.j.get("paused"):
             raise PlanChanged("Pausaste las órdenes nuevas.")
         if not self.open_now():
             raise PlanChanged("La bolsa cerró.")
+        if utcnow() >= datetime.fromisoformat(ticket["vence"]):
+            raise PlanChanged("La cotización venció.")
+
+    async def _recheck(self, ticket: dict, amount: float) -> None:
+        """Justo antes de cada orden: lo aprobado sigue siendo cierto y cabe en el presupuesto."""
+        self._valid_window(ticket)
         asset, fee, holdings = await asyncio.gather(self.api.asset(ticket["simbolo"]), self.api.fee_rate(), self.api.holdings())
         price = float(asset.get("price") or 0)
         if not price or abs(price / ticket["precio"] - 1) > DRIFT:
             raise PlanChanged(f"El precio de {ticket['simbolo']} pasó de ${ticket['precio']:,.2f} a ${price:,.2f}.")
-        if round(fee[0] * 100, 3) > ticket["comision_pct"]:
+        if not self.live:
+            fee = (max(fee[0], APP_FEE), fee[1])
+        if round(fee[0] * 100, 3) > ticket["comision_pct"] or fee[1] > ticket.get("fijo", 0):
             raise PlanChanged("La comisión subió.")
-        if not self.sim and market.is_stale(await market.quote(ticket["simbolo"])):
-            raise PlanChanged("No hay un precio reciente de la segunda fuente.")
-        cost = amount + fee_for(amount, fee)
-        if cost > holdings.get("USD", 0.0) + 0.001:
+        if not self.sim:
+            second = await market.quote(ticket["simbolo"])
+            if market.is_stale(second) or not second.get("price") or abs(price / second["price"] - 1) > 0.03:
+                raise PlanChanged("Falta una segunda cotización reciente y consistente.")
+        self._valid_window(ticket)
+        cost = amount + fee_for(amount, fee) if amount else 0
+        available = holdings.get("USD", 0.0)
+        if ticket["traspaso"] and not self.live:
+            available += min(ticket["traspaso"], await self.api.checking())
+        if cost > available + 0.001:
             raise PlanChanged("Ya no alcanza el saldo en tu cuenta de inversión.")
-        if self._cost(ticket["mandato"])[0] + cost > self.j.get("mandate")["amount"] + 0.001:
+        if self._cost(ticket["mandato"])[0] + cost > min(ticket["desembolso"], self.j.get("mandate")["amount"]) + 0.001:
             raise PlanChanged("El costo total superaría tu mandato.")
 
     # ---------- control ----------
@@ -231,7 +261,7 @@ class Engine:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
 
-    def _new_mandate(self, amount: float, max_loss_pct: float, allow_funding: bool, text: str) -> dict:
+    def _new_mandate(self, amount: float, max_loss_pct: float, allow_funding: bool, text: str, symbol: str = "") -> dict:
         if self.busy():
             raise ValueError("Proofline ya está trabajando. Deténlo antes de empezar otro mandato.")
         if self.j.open_intents():
@@ -239,10 +269,10 @@ class Engine:
         if self.holding_shares() > EPS:
             raise ValueError("Proofline ya mantiene una inversión. Véndela antes de abrir otro mandato.")
         m = {"id": uuid.uuid4().hex[:8], "amount": round(amount, 2), "max_loss_pct": max_loss_pct,
-             "allow_funding": allow_funding, "text": text[:200], "created": now()}
+             "allow_funding": allow_funding, "text": text[:200], "symbol": symbol, "created": now()}
         if error := validate_mandate(m, self.cfg.hard_cap):
             raise ValueError(error)
-        for key, value in (("mandate", m), ("plan", None), ("paused", False), ("divergences", [])):
+        for key, value in (("mandate", m), ("plan", None), ("divergences", [])):
             self.j.put(key, value)
         self.position = {}
         return m
@@ -267,11 +297,13 @@ class Engine:
         """Ejecuta exactamente el plan que la persona vio y aprobó."""
         if not self.live:
             raise ValueError("Las órdenes reales están apagadas en esta instalación.")
+        if self.j.get("paused") or not self.linked:
+            raise ValueError("Revisa la conexión y la pausa de órdenes.")
         if self.busy() or self.j.open_intents():
             raise ValueError("Proofline ya está trabajando o hay una operación sin confirmar.")
         plan, m = self.j.get("plan") or {}, self.j.get("mandate")
         ticket = plan.get("ticket") or {}
-        if not m or ticket.get("id") != plan_id:
+        if not m or ticket.get("id") != plan_id or ticket.get("canal") != ("sim" if self.sim else "api"):
             raise ValueError("El plan cambió. Revísalo y confirma de nuevo.")
         if not plan["verdict"]["approved"]:
             raise ValueError("El guardián rechazó este plan.")
@@ -286,16 +318,42 @@ class Engine:
         self._start(self._cycle)
         return self.status()
 
-    async def assist(self, **kw) -> dict:
-        """Con clave de solo lectura, la persona compra en la app y Proofline verifica."""
-        if not (await self.refresh_account()).get("ok"):
-            raise ValueError(self.account["error"])
-        m = {**self._new_mandate(**kw), "assisted": True}
-        self.j.put("mandate", m)
-        self.j.put("armed", True)
-        self.j.log("mandato", f"Guía activada: hasta ${m['amount']:.2f}, pérdida máxima {m['max_loss_pct']:g}%")
-        self._start(self._cycle)
+    async def guide(self, plan_id: str) -> dict:
+        """Vincula la compra manual a la cotización que se revisó en el panel."""
+        if self.live or not self.linked or self.busy() or self.j.open_intents() or self.holding_shares() > EPS:
+            raise ValueError("La cuenta no está disponible para iniciar una guía.")
+        plan, mandate = self.j.get("plan") or {}, self.j.get("mandate")
+        ticket = plan.get("ticket") or {}
+        if (not mandate or ticket.get("id") != plan_id or ticket.get("canal") != "app"
+                or ticket.get("mandato") != mandate["id"] or not plan["verdict"]["approved"]):
+            raise ValueError("El plan cambió o fue rechazado. Revisa el análisis.")
+        self.analyzing = True
+        try:
+            await self._recheck(ticket, ticket["total"])
+            before = await self.ex.snapshot(ticket["simbolo"])
+            self._valid_window(ticket)
+            if self.j.get("plan") != plan or not self.j.consume_plan(plan_id):
+                raise ValueError("El plan ya se usó o cambió.")
+            self.j.new_intent(mandate["id"], "manual", ticket["simbolo"], "BUY", ticket["total"], None,
+                              {**before, "price": ticket["precio"], "expires": ticket["vence"]},
+                              plan=plan_id, state="WAITING")
+            self.j.put("mandate", {**mandate, "assisted": True})
+            self.j.put("armed", True)
+            self.j.log("mandato", "Guía de compra manual activada.", plan=plan_id)
+            self._start(self._cycle)
+        except (WallbitError, PlanChanged) as exc:
+            raise ValueError(f"{exc} Vuelve a analizar antes de operar.") from exc
+        finally:
+            self.analyzing = False
         return self.status()
+
+    async def assist(self, **kw) -> dict:
+        """Entrada local heredada para iniciar una guía de solo lectura."""
+        if not self.open_now():
+            self.set("ESPERANDO APERTURA", "Analiza de nuevo al abrir la bolsa para revisar el precio vigente.")
+            return self.status()
+        await self.analyze(**kw)
+        return await self.guide(self.j.get("plan")["ticket"]["id"])
 
     async def resume(self) -> None:
         """Al reiniciar: primero concilia lo pendiente; nunca reenvía."""
@@ -328,7 +386,7 @@ class Engine:
         return self.status()
 
     async def sell(self) -> dict:
-        if not self.live:
+        if not self.live or (self.j.get("mandate") or {}).get("assisted"):
             raise ValueError("Con clave de solo lectura, vende desde la app de Wallbit. Proofline lo detectará.")
         if self.holding_shares() <= EPS:
             raise ValueError("Proofline no tiene acciones compradas.")
@@ -380,7 +438,7 @@ class Engine:
         except NeedsReview as exc:
             self.set("REVISAR", str(exc))
         except Exception as exc:  # frontera del proceso: informa y se detiene sin operar
-            self.j.log("error", f"Fallo interno: {type(exc).__name__}: {exc}")
+            self.j.log("error", f"Fallo interno: {type(exc).__name__}")
             self.set("ERROR", "Fallo interno. Proofline se detuvo sin enviar más órdenes.")
         finally:
             self._watching(False)
@@ -402,6 +460,8 @@ class Engine:
         mid = m["id"]
         if m.get("assisted"):
             return await self._assisted(m)
+        if not self.live:
+            return self._finish("Revisa la configuración de ejecución.", "REVISAR")
         await self._settle_pending()
         if self.holding_shares() <= EPS and self.j.filled(mandate=mid, side="SELL")[0]:
             return self._finish("La posición ya fue vendida.")
@@ -412,8 +472,9 @@ class Engine:
         if "probe" not in sent:
             try:
                 if ticket["traspaso"] and "fund" not in sent:
-                    if self.j.get("paused"):
-                        raise PlanChanged("Pausaste las órdenes nuevas.")
+                    self._valid_window(ticket)
+                    await self._recheck({**ticket, "traspaso": 0}, 0)
+                    self._valid_window(ticket)
                     self.set("PASANDO FONDOS", f"Moviendo ${ticket['traspaso']:.2f} a tu cuenta de inversión.")
                     if (await self.ex.fund(mid, ticket["traspaso"], plan))["state"] != "FILLED":
                         return self._finish("Wallbit no permitió mover el dinero.", "ERROR")
@@ -443,19 +504,14 @@ class Engine:
         if not self.j.filled(mandate=mid, side="BUY")[0]:
             pending = next((i for i in self.j.open_intents() if i["mandate"] == mid), None)
             if not pending:
-                await self._wait_market()
-                self.set("ANALIZANDO", "Evaluando el mercado y el riesgo.")
-                v = await self.make_plan(m)
-                if not v.approved:
-                    return self._finish("El guardián rechazó el plan: " + self._why(v), "ERROR")
-                t = self.j.get("plan")["ticket"]
-                before = {**await self.ex.snapshot(v.symbol), "price": t["precio"]}
-                pending = self.j.intent(self.j.new_intent(mid, "manual", v.symbol, "BUY", v.total, None, before,
-                                                          plan=t["id"], state="WAITING"))
+                return self._finish("La guía terminó. Revisa la operación antes de crear otro plan.", "REVISAR")
             t = self.j.get("plan")["ticket"]
             move = f"pasa ${t['traspaso']:.2f} a inversión y " if t["traspaso"] else ""
             self.set("TU TURNO", f"En la app de Wallbit, {move}compra ${pending['amount']:.2f} de {pending['symbol']}. Lo detectaré y verificaré.")
             while pending["state"] != "FILLED":
+                if pending["state"] == "WAITING" and (utcnow() >= datetime.fromisoformat(t["vence"]) or not self.open_now()):
+                    self.set("CONCILIANDO", "Guía vencida. Revisa si ya operaste en Wallbit antes de iniciar otro plan.")
+                    raise NeedsReview("Guía vencida. Comprueba en Wallbit si ya compraste. La conciliación sigue activa.")
                 await asyncio.sleep(self.ex.poll * 3)
                 try:
                     pending = await self.ex.check_once(pending["id"])
@@ -532,7 +588,7 @@ class Engine:
                     breaches += 1
                     self.j.log("riesgo", f"Pérdida {pnl:.2f}%: lectura {breaches} de {CONFIRMATIONS}")
                     alert = breaches >= CONFIRMATIONS
-                if alert and self.live and not self.j.get("paused"):
+                if alert and self.live and not m.get("assisted") and not self.j.get("paused"):
                     return await self._exit(f"Límite de pérdida alcanzado ({pnl:.2f}%)")
                 if not problem:
                     self._watching(True)

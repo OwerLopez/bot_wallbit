@@ -89,7 +89,9 @@ class SimBroker:
         if side == "BUY" and n * price * (1 + FEE) > s["cash"] + 0.005:
             raise WallbitError("Simulación: saldo insuficiente.", 422)
         s["txs"].append({"uuid": f"SIM-{uuid.uuid4().hex[:10]}", "type": "TRADE", "status": "PENDING", "reads": 0,
-                         "scenario": s["scenario"], "source_amount": round(n * price, 2), "dest_amount": 0, "created_at": now(),
+                         "scenario": s["scenario"], "currency": "USD",
+                         "source_amount": round(n * price, 2) if side == "BUY" else n,
+                         "dest_amount": n if side == "BUY" else round(n * price, 2), "created_at": now(),
                          "trade_info": {"symbol": symbol, "direction": side, "shares": n, "share_price": price}})
         self.j.put("broker", s)
         if s["scenario"] == "corte":
