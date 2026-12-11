@@ -29,12 +29,17 @@
     <strong class="wordmark">Proofline</strong>
     <button type="button" class="search" id="search"><span>Busca un activo o escribe «compra 5 de NVDA»</span><kbd>Ctrl K</kbd></button>
     <div class="clock" id="clock" role="status"></div>
+    <button type="button" class="btn ghost small help-top" id="help-top">Ayuda</button>
     <button type="button" class="account-btn" id="account-btn"><i></i><span><b>Conectar Wallbit</b></span></button>
   </header>
   <div class="tape" aria-label="Mercados"><div class="tape-run" id="tape-run"></div></div>
   <p class="offline" id="offline" role="alert" hidden>Se perdió la conexión con Proofline. Reconectando…</p>
   <main id="main" tabindex="-1">
-    <p class="guide" id="guide" hidden><span>Elige un activo a la izquierda, mira su gráfico al centro y prepara tu compra a la derecha.</span><button type="button" class="btn ghost small" id="guide-close">Entendido</button></p>
+    <section class="guide" id="guide" aria-label="Primeros pasos" hidden><b>Empieza aquí</b>
+      <button type="button" class="step" id="step-find"><i>1</i><span>Busca un activo</span></button>
+      <button type="button" class="step" id="step-risk"><i>2</i><span>Mira su riesgo</span></button>
+      <button type="button" class="step" id="step-link"><i>3</i><span>Conecta Wallbit</span></button>
+      <button type="button" class="btn ghost small" id="guide-close">Entendido</button></section>
     <section class="view terminal" id="view-terminal"></section>
     <section class="view" id="view-graficos" hidden></section>
     <section class="view" id="view-mercado" hidden></section>

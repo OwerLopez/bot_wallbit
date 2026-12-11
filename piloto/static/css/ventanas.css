@@ -86,4 +86,8 @@
 .steps { display: grid; gap: 13px; margin: 16px 0; counter-reset: n; } .steps li { display: grid; grid-template-columns: 28px 1fr; column-gap: 12px; counter-increment: n; } .steps li::before { content: counter(n); grid-row: span 2; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--ice); color: #0b1020; font-weight: 800; } .steps li > span { color: var(--soft); }
 .guide { display: flex; gap: 14px; align-items: center; justify-content: space-between; padding: 8px 10px 8px 16px; margin-bottom: var(--gap); border-radius: 13px; background: var(--raise2); color: var(--soft); }
 main:has(.guide:not([hidden])) { display: flex; flex-direction: column; } main:has(.guide:not([hidden])) > .view.terminal { flex: 1; min-height: 0; height: auto; }
-@media (max-width: 980px) { .guide { display: none !important; } }
+.guide[hidden] { display: none; } .guide { justify-content: flex-start; gap: 10px; } .guide > b { color: var(--text); white-space: nowrap; } .guide #guide-close { margin-left: auto; }
+.step { display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 14px 0 8px; border: 0; border-radius: 99px; background: var(--raise2); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; } .step:hover { background: rgba(150, 175, 230, .24); }
+.step i { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--ice); color: #0b1020; font-style: normal; font-weight: 800; }
+#ticket .btn.wide + .btn.wide { margin-top: 8px; } .btn:has(> svg) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+@media (max-width: 980px) { .guide { display: grid; justify-content: stretch; grid-template-columns: 1fr; padding: 12px; } .guide[hidden] { display: none; } .guide #guide-close { margin: 0; } .step { min-height: 46px; } .help-top { display: none; } main:has(.guide:not([hidden])) { display: block; } }

@@ -161,7 +161,8 @@ function ticket(amount) {
     h("label", {class: "amount"}, h("span", null, "Monto"), h("div", null, h("em", null, "US$"), input)),
     h("div", {class: "quick"}, have == null ? [5, 10, 25, 50].map(n => button("$" + n, "", () => { input.value = n; estimate(); })) : [[.1, "10 %"], [.25, "25 %"], [.5, "50 %"], [1, "Máx."]].map(([f, t]) => button(t, "", () => pick(f), {disabled: !(have > 0)}))),
     h("dl", {class: "kv", id: "estimate"}),
-    state.account ? button(`Revisar ${side === "BUY" ? "compra" : "venta"}`, "btn wide " + (side === "BUY" ? "buy" : "sell"), review, {id: "review"}) : state.linked ? h("p", {class: "note"}, icon("info", 15), state.accountError) : button("Conectar Wallbit para operar", "btn wide primary", () => emit("connect")));
+    state.account ? button(`Revisar ${side === "BUY" ? "compra" : "venta"}`, "btn wide " + (side === "BUY" ? "buy" : "sell"), review, {id: "review"}) : state.linked ? h("p", {class: "note"}, icon("info", 15), state.accountError) : button("Conectar Wallbit para operar", "btn wide primary", () => emit("connect")),
+    button([icon("shield", 16), "Ver el riesgo antes"], "btn wide ghost", () => emit("risk")));
   estimate();
 }
 function estimate() {

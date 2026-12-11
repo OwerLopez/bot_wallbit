@@ -166,7 +166,7 @@ export const agent = {
       !WEB && h("details", {class: "panel", id: "engine-box"}, h("summary", null, "Motor de ejecución"), h("div", {id: "engine"})));
     on("analyze", analyze);
   },
-  show() { if (!agentSym) analyze(state.symbol); radar(); if (!WEB) { engine(); clearInterval(engineTimer); engineTimer = setInterval(() => state.view === "agente" && engine(), 4000); } },
+  show() { const want = state.wantRisk; state.wantRisk = ""; if (want && want !== agentSym) analyze(want); else if (!agentSym) analyze(state.symbol); radar(); if (!WEB) { engine(); clearInterval(engineTimer); engineTimer = setInterval(() => state.view === "agente" && engine(), 4000); } },
   hide() { clearInterval(engineTimer); },
 };
 async function analyze(sym) {

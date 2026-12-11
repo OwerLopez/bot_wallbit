@@ -47,7 +47,7 @@ def wallbit_api(req: httpx.Request) -> httpx.Response:
 
 
 @pytest.fixture
-def fake_market(monkeypatch):
+def fake_market(monkeypatch, tmp_path):
     now = datetime.now(timezone.utc)
     wave = lambda n, p: [round(p * (0.9 + i / n * 0.1 + math.sin(i / 9) * 0.02), 2) for i in range(n)]
 
@@ -92,6 +92,11 @@ def fake_market(monkeypatch):
         monkeypatch.setattr(datos, f.__name__, f)
     monkeypatch.setattr(market, "quote", quote)
     SEEN.clear()
+    # una pausa real de Wallbit en este equipo no debe afectar a las pruebas simuladas
+    import piloto.wallbit as wb
+    monkeypatch.setattr(wb, "_PAUSE_FILE", tmp_path / "pausa.json")
+    wb._paused.clear()
+    nube._seen.clear()
 
 
 class Server:

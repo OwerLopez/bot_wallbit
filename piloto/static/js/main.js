@@ -30,19 +30,24 @@ const railBtn = ([k, [t, i]]) => h("button", {type: "button", class: "rail-btn",
 $("rail").append(...Object.entries(VIEWS).filter(([k]) => k !== "conexion").map(railBtn));
 $("rail-end").append(railBtn(["conexion", VIEWS.conexion]));
 $("guide-close").addEventListener("click", () => { prefs.set("guia", true); $("guide").hidden = true; });
+$("step-find").addEventListener("click", () => $("search").click());
+$("step-risk").addEventListener("click", () => emit("risk"));
+$("step-link").addEventListener("click", () => $("account-btn").click());
+on("risk", () => { state.wantRisk = state.symbol; view("agente"); });
+$("help-top").addEventListener("click", help);
 toolbar($("toolbar-list"), TOOLS);
 $("help").append(icon("help", 20)); $("help").addEventListener("click", help);
 // En el teléfono, lo que no cabe abajo va en «Más».
 $("more").prepend(icon("grid", 21));
 $("more").addEventListener("click", () => modal("Más", (body, m) => body.append(h("div", {class: "more"},
-  ["graficos", "laboratorio", "calendario", "conexion"].map(k => button([icon(VIEWS[k][1], 20), VIEWS[k][0]], "more-btn", () => { m.close(); view(k); })),
+  ["graficos", "laboratorio", "calendario", "conexion"].map(k => button([icon(VIEWS[k][1], 20), VIEWS[k][0]], "more-btn", () => { m.close(); view(k); })), button([icon("help", 20), "Ayuda"], "more-btn", () => { m.close(); help(); }),
   [["calculadora", "Calculadora", "calc"], ["alertas", "Alertas", "bell"], ["noticias", "Noticias", "news"], ["mundo", "Bolsas del mundo", "globe"], ["cambio", "Dólares y soles", "exchange"]].map(([id, t, i]) => button([icon(i, 20), t], "more-btn", () => { m.close(); openTool(id); }))))));
 
 // ---------- atajos ----------
 const KEYS = [["Ctrl K  o  /", "Buscar un activo o escribir una orden"], ["B", "Preparar una compra"], ["S", "Preparar una venta"], ["1 a 7", "Cambiar el periodo del gráfico"], ["A", "Alertas de precio"], ["N", "Noticias"], ["?", "Ver esta ayuda"]];
 const PHRASES = ["compra 5 de NVDA", "analiza TSLA", "compara SPY QQQ", "alerta AAPL 350"];
 function help() {
-  modal("Atajos y órdenes", (body, m) => body.append(h("dl", {class: "kv keys"}, KEYS.map(([k, t]) => h("div", null, h("dt", null, t), h("dd", null, h("kbd", null, k))))), h("h3", null, "También puedes escribir en el buscador"), h("div", {class: "chips"}, PHRASES.map(p => button(p, "chip", () => { m.close(); emit("palette", p); })))));
+  modal("Ayuda", (body, m) => body.append(h("ol", {class: "steps"}, [["Busca un activo", "Escribe su nombre o símbolo arriba, por ejemplo NVDA."], ["Mira su riesgo", "El Agente te dice cuánto podría moverse y cuánto te cuesta."], ["Conecta Wallbit", "Con una clave de solo lectura ves tu dinero y tus inversiones."], ["Revisa y decide", "Ves el costo total antes de confirmar. La decisión siempre es tuya."]].map(([t, x]) => h("li", null, h("b", null, t), h("span", null, x)))), h("h3", null, "Atajos de teclado"), h("dl", {class: "kv keys"}, KEYS.map(([k, t]) => h("div", null, h("dt", null, t), h("dd", null, h("kbd", null, k))))), h("h3", null, "También puedes escribir en el buscador"), h("div", {class: "chips"}, PHRASES.map(p => button(p, "chip", () => { m.close(); emit("palette", p); })))));
 }
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.querySelector("dialog[open]")) return;
