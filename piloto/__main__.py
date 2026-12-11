@@ -1,0 +1,81 @@
+"""Uso: python -m piloto [conectar | revisar | panel]"""
+from __future__ import annotations
+
+import asyncio
+import getpass
+import sys
+from dataclasses import replace
+
+from .config import ENV_FILE, Config
+
+
+def _save(values: dict[str, str]) -> None:
+    lines = ENV_FILE.read_text(encoding="utf-8-sig").splitlines() if ENV_FILE.exists() else []
+    out = [line for line in lines if line.split("=", 1)[0].strip() not in values]
+    out += [f"{k}={v}" for k, v in values.items()]
+    ENV_FILE.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def connect() -> None:
+    print("Vincular tu cuenta de Wallbit")
+    print("1) Entra a https://developer.wallbit.io/dashboard > Agents > Create agent")
+    print("2) Marca los permisos read y trade, y copia la clave (se muestra una sola vez)\n")
+    key = getpass.getpass("Pega aquí tu clave (no se verá en pantalla) y pulsa Enter: ").strip()
+    if not key:
+        sys.exit("No se guardó nada.")
+    cap = input("Tope máximo en USD que Piloto podrá invertir [100]: ").strip() or "100"
+    try:
+        float(cap)
+    except ValueError:
+        sys.exit("El tope debe ser un número.")
+    live = input("¿Permitir órdenes con dinero real? Escribe SI para aceptar [no]: ").strip().upper() in ("SI", "SÍ")
+    _save({"WALLBIT_API_KEY": key, "PILOTO_HARD_CAP_USD": cap, "PILOTO_LIVE": "1" if live else "0"})
+    print("\nGuardado en .env, solo en esta computadora. Comprobando...\n")
+    asyncio.run(check(replace(Config.load(), api_key=key, hard_cap=float(cap), live=live)))
+
+
+async def check(cfg: Config) -> None:
+    from . import market
+    from .wallbit import Wallbit, WallbitError
+
+    if not cfg.api_key:
+        sys.exit("Falta la clave. Ejecuta: python -m piloto conectar")
+    api = Wallbit(cfg.api_key, cfg.base_url)
+    try:
+        holdings = await api.holdings()
+        print(f"  Cuenta corriente : ${await api.checking():,.2f}")
+        print(f"  Para invertir    : ${holdings.get('USD', 0):,.2f}")
+        rate, _ = await api.fee_rate()
+        print(f"  Comisión         : {rate * 100:.2f}% por operación")
+        for s in cfg.symbols:
+            try:
+                print(f"  {s:<5}en Wallbit  : ${float((await api.asset(s))['price']):,.2f}")
+            except WallbitError as exc:
+                print(f"  {s:<5}en Wallbit  : no disponible ({exc})")
+        print(f"  Dinero real      : {'ACTIVADO' if cfg.live else 'apagado'} (tope ${cfg.hard_cap:g})")
+        opens = "abierta" if market.is_open() else f"cerrada; abre {market.next_open().astimezone():%d/%m %H:%M}"
+        print(f"  Bolsa            : {opens}\n\nVinculación correcta.")
+    except WallbitError as exc:
+        sys.exit(f"\nNo se pudo vincular: {exc}")
+    finally:
+        await api.close()
+
+
+def main() -> None:
+    command = sys.argv[1] if len(sys.argv) > 1 else "panel"
+    if command == "conectar":
+        connect()
+    elif command == "revisar":
+        asyncio.run(check(Config.load()))
+    elif command == "panel":
+        import uvicorn
+
+        from .server import create_app
+        print("Piloto listo. Abre http://127.0.0.1:8765")
+        uvicorn.run(create_app(), host="127.0.0.1", port=8765, log_level="warning")
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

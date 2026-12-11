@@ -1,0 +1,276 @@
+"""Pruebas de seguridad. Usan un Wallbit simulado SOLO aquí: el agente siempre habla con la API real."""
+from __future__ import annotations
+
+import asyncio
+import json
+import random
+from datetime import datetime
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from piloto import committee, engine as engine_mod, market
+from piloto.config import Config
+from piloto.engine import Engine
+from piloto.executor import NeedsReview
+from piloto.guardian import review
+from piloto.journal import Journal
+from piloto.server import create_app
+from piloto.wallbit import Wallbit, WallbitError
+
+PRICE = 500.0
+
+
+class FakeWallbit:
+    """Imita la API documentada, con fallos inyectables."""
+
+    def __init__(self, cash=100.0, checking=0.0, shares=None):
+        self.cash, self.checking, self.shares = cash, checking, dict(shares or {})
+        self.txs, self.posts, self.price = [], [], PRICE
+        self.lose_response = self.drop_order = self.no_shares = False
+        self.reject = 0
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        path = req.url.path.removeprefix("/api/public/v1")
+        body = json.loads(req.content) if req.content else {}
+        if path == "/trades":
+            self.posts.append(body)
+            if self.reject:
+                return httpx.Response(self.reject, json={"message": "no"})
+            if not self.drop_order:
+                self._fill(body)
+            if self.lose_response:
+                raise httpx.ReadTimeout("perdida", request=req)
+            return httpx.Response(200, json={"data": {**body, "status": "REQUESTED"}})
+        if path == "/operations/internal":
+            self.cash += body["amount"]
+            self.checking -= body["amount"]
+            return httpx.Response(200, json={"uuid": "f"})
+        data = {
+            "/balance/checking": [{"currency": "USD", "balance": self.checking}],
+            "/balance/stocks": [{"symbol": "USD", "shares": self.cash}] + [{"symbol": s, "shares": n} for s, n in self.shares.items()],
+            "/transactions": {"data": list(reversed(self.txs)), "pages": 1, "current_page": 1, "count": len(self.txs)},
+            "/fees": {"fee_type": "TRADE", "percentage_fee": "0.4", "fixed_fee_usd": "0"},
+        }.get(path, {"symbol": path.split("/")[-1], "price": self.price})
+        return httpx.Response(200, json={"data": data})
+
+    def _fill(self, b):
+        sign = 1 if b["direction"] == "BUY" else -1
+        usd = b.get("amount") or b["shares"] * self.price
+        n = b.get("shares") or usd / self.price
+        self.cash -= sign * usd
+        if not self.no_shares:
+            self.shares[b["symbol"]] = self.shares.get(b["symbol"], 0) + sign * n
+        self.txs.append({"uuid": f"tx{len(self.txs)}", "type": "TRADE", "status": "COMPLETED", "source_amount": usd, "dest_amount": 0})
+
+
+def make(fake, tmp_path, live=True):
+    cfg = Config("k", "https://x.test", live, 100.0, ("SPY", "QQQ", "SGOV"), tmp_path / "t.db")
+    eng = Engine(cfg, api=Wallbit("k", cfg.base_url, httpx.MockTransport(fake)))
+    eng.ex.poll, eng.ex.patience = 0, 0.2
+    return eng
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    async def snap(symbols):
+        return {s: None for s in symbols}
+
+    async def none(*_):
+        return None
+
+    async def news():
+        return []
+
+    monkeypatch.setattr(market, "snapshot", snap)
+    monkeypatch.setattr(market, "yahoo", none)
+    monkeypatch.setattr(market, "headlines", news)
+    monkeypatch.setattr(market, "is_open", lambda at=None: True)
+    monkeypatch.setattr(committee, "credentials", lambda: False)
+    monkeypatch.setattr(engine_mod, "HOLD_EVERY", 0.01)
+
+
+ARGS = {"amount": 40, "max_loss_pct": 4, "allow_funding": False, "text": ""}
+
+
+async def until(eng, *states):
+    for _ in range(400):
+        if eng.state in states:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"quedó en {eng.state}: {eng.message}")
+
+
+def test_ciclo_completo_invierte_y_verifica(tmp_path):
+    async def go():
+        fake = FakeWallbit()
+        eng = make(fake, tmp_path)
+        await eng.arm(**ARGS)
+        await until(eng, "INVERTIDO")
+        r = eng.receipt()
+        assert len(fake.posts) == 2 and all(p["order_type"] == "MARKET" for p in fake.posts)
+        assert r["inversion_verificada"] and r["bitacora_integra"]
+        assert sum(o["usd"] for o in r["operaciones"]) <= 40
+        await eng.stop()
+    asyncio.run(go())
+
+
+def test_respuesta_perdida_no_duplica(tmp_path):
+    async def go():
+        fake = FakeWallbit()
+        fake.lose_response = True
+        eng = make(fake, tmp_path)
+        r = await eng.ex.order("m", "probe", "SPY", "BUY", amount=5.13)
+        assert r["state"] == "FILLED" and len(fake.posts) == 1
+    asyncio.run(go())
+
+
+def test_orden_perdida_bloquea_y_no_reenvia(tmp_path):
+    async def go():
+        fake = FakeWallbit()
+        fake.lose_response = fake.drop_order = True
+        eng = make(fake, tmp_path)
+        with pytest.raises(NeedsReview):
+            await eng.ex.order("m", "probe", "SPY", "BUY", amount=5.13)
+        with pytest.raises(NeedsReview):
+            await eng.ex.order("m", "probe", "SPY", "BUY", amount=5.13)
+        assert len(fake.posts) == 1
+    asyncio.run(go())
+
+
+def test_reinicio_concilia_sin_reenviar(tmp_path):
+    async def go():
+        fake = FakeWallbit()
+        eng = make(fake, tmp_path)
+        m = eng._new_mandate(**ARGS)
+        eng.j.put("armed", True)
+        eng.j.put("plan", {"decision": {}, "verdict": {"symbol": "SPY", "main": 0, "probe": 5.13}})
+        eng.j.new_intent(m["id"], "probe", "SPY", "BUY", 5.13, None, {"cash": 100, "shares": 0, "uuids": [], "price": 0})
+        fake._fill({"symbol": "SPY", "direction": "BUY", "amount": 5.13})  # se ejecutó justo antes del corte
+        otro = make(fake, tmp_path)
+        await otro.resume()
+        await until(otro, "INVERTIDO")
+        assert fake.posts == []
+        await otro.stop()
+    asyncio.run(go())
+
+
+def test_sin_acciones_no_se_da_por_ejecutada(tmp_path):
+    async def go():
+        fake = FakeWallbit()
+        fake.no_shares = True
+        with pytest.raises(NeedsReview):
+            await make(fake, tmp_path).ex.order("m", "probe", "SPY", "BUY", amount=5.13)
+    asyncio.run(go())
+
+
+def test_rechazo_detiene_sin_insistir(tmp_path):
+    async def go():
+        fake = FakeWallbit()
+        fake.reject = 412
+        eng = make(fake, tmp_path)
+        await eng.arm(**ARGS)
+        await until(eng, "ERROR")
+        assert len(fake.posts) == 1 and not eng.j.get("armed")
+    asyncio.run(go())
+
+
+def test_stop_loss_vende_solo_lo_de_piloto(tmp_path):
+    async def go():
+        fake = FakeWallbit(shares={"SPY": 3.0})
+        eng = make(fake, tmp_path)
+        await eng.arm(**ARGS)
+        await until(eng, "INVERTIDO")
+        fake.price = PRICE * 0.9
+        await until(eng, "TERMINADO")
+        assert fake.posts[-1]["direction"] == "SELL"
+        assert fake.shares["SPY"] == pytest.approx(3.0)
+    asyncio.run(go())
+
+
+def test_bolsa_cerrada_no_envia(tmp_path, monkeypatch):
+    async def go():
+        monkeypatch.setattr(market, "is_open", lambda at=None: False)
+        fake = FakeWallbit()
+        eng = make(fake, tmp_path)
+        await eng.arm(**ARGS)
+        await until(eng, "ESPERANDO APERTURA")
+        await eng.stop()
+        assert fake.posts == []
+    asyncio.run(go())
+
+
+def test_fondea_solo_con_permiso(tmp_path):
+    async def go():
+        for allow, ok in ((True, True), (False, False)):
+            fake = FakeWallbit(cash=0, checking=100)
+            eng = make(fake, tmp_path / str(allow)) if (tmp_path / str(allow)).mkdir() is None else None
+            await eng.arm(**{**ARGS, "allow_funding": allow})
+            await until(eng, "INVERTIDO", "ERROR")
+            assert (eng.state == "INVERTIDO") is ok
+            await eng.stop()
+    asyncio.run(go())
+
+
+def test_analizar_y_modo_lectura_nunca_operan(tmp_path):
+    async def go():
+        fake = FakeWallbit()
+        eng = make(fake, tmp_path, live=False)
+        await eng.analyze(**ARGS)
+        assert eng.state == "PLAN LISTO" and fake.posts == []
+        with pytest.raises(ValueError):
+            await eng.arm(**ARGS)
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("cambio", [{"simbolo": "TSLA"}, {"monto": 500}, {"saldo": 1}, {"segundo": 400}, {"precio": 0}])
+def test_guardian_rechaza(cambio):
+    v = review(mandate={"amount": cambio.get("monto", 40), "max_loss_pct": 4}, symbols=("SPY", "QQQ"), hard_cap=100,
+               decision={"simbolo": cambio.get("simbolo", "SPY"), "fraccion": 1.0}, invest_cash=cambio.get("saldo", 100),
+               checking=0, wallbit_price=cambio.get("precio", 500), second_price=cambio.get("segundo", 500), fee=(0.004, 0),
+               already_bought=False, rng=random.Random(1))
+    assert not v.approved
+
+
+def test_ia_no_puede_exceder_el_monto():
+    v = review(mandate={"amount": 40, "max_loss_pct": 4}, decision={"simbolo": "SPY", "fraccion": 99}, symbols=("SPY",),
+               hard_cap=100, invest_cash=1000, checking=0, wallbit_price=500, second_price=500, fee=(0.004, 0), already_bought=False)
+    assert v.approved and v.total <= 40
+
+
+def test_calendario(monkeypatch):
+    monkeypatch.undo()
+    ny = lambda *a: datetime(*a, tzinfo=market.NY)
+    assert market.is_open(ny(2026, 12, 11, 10, 0))
+    assert not market.is_open(ny(2026, 12, 12, 10, 0))    # sábado
+    assert not market.is_open(ny(2026, 12, 25, 10, 0))    # Navidad
+    assert not market.is_open(ny(2026, 12, 24, 14, 0))    # cierre temprano
+    assert market.next_open(ny(2026, 12, 11, 18, 0)) == ny(2026, 12, 14, 9, 35)
+
+
+def test_bitacora_detecta_alteraciones(tmp_path):
+    j = Journal(tmp_path / "j.db")
+    j.log("a", "uno")
+    j.log("b", "dos")
+    assert j.verify_chain()
+    j.db.execute("UPDATE events SET data='{}' WHERE id=1")
+    assert not j.verify_chain()
+
+
+def test_comision_acepta_ambos_formatos():
+    async def go():
+        for raw, want in (("0.4", 0.004), ("0.004", 0.004)):
+            t = httpx.MockTransport(lambda r, raw=raw: httpx.Response(200, json={"data": {"percentage_fee": raw, "fixed_fee_usd": "0"}}))
+            assert (await Wallbit("k", "https://x.test", t).fee_rate())[0] == pytest.approx(want)
+    asyncio.run(go())
+
+
+def test_panel_exige_token_y_confirmacion(tmp_path):
+    with TestClient(create_app(make(FakeWallbit(), tmp_path))) as c:
+        assert c.get("/api/status").status_code == 403
+        token = c.get("/").text.split('const TOKEN = "')[1].split('"')[0]
+        h = {"X-Piloto-Token": token}
+        assert c.get("/api/status", headers=h).json()["account"]["ok"]
+        assert c.post("/api/arm", headers=h, json={"amount": 10, "confirm": "no"}).status_code == 400
+        assert c.get("/", headers={"Host": "malo.com"}).status_code == 400
