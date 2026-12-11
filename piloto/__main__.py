@@ -7,7 +7,7 @@ import os
 import sys
 from dataclasses import replace
 
-from .config import ENV_FILE, Config
+from .config import ENV_FILE, Config, vault_set
 
 
 def _save(values: dict[str, str]) -> None:
@@ -30,8 +30,9 @@ def connect() -> None:
     except ValueError:
         sys.exit("El tope debe ser un número.")
     live = input("¿Permitir órdenes con dinero real? Escribe SI para aceptar [no]: ").strip().upper() in ("SI", "SÍ")
-    _save({"WALLBIT_API_KEY": key, "PILOTO_HARD_CAP_USD": cap, "PILOTO_LIVE": "1" if live else "0"})
-    print("\nGuardado en .env, solo en esta computadora. Comprobando...\n")
+    vault_set(key)
+    _save({"PILOTO_HARD_CAP_USD": cap, "PILOTO_LIVE": "1" if live else "0"})
+    print("\nClave guardada en el almacén seguro de tu sistema. Comprobando...\n")
     asyncio.run(check(replace(Config.load(), api_key=key, hard_cap=float(cap), live=live)))
     panel()
 
@@ -55,7 +56,7 @@ def panel() -> None:
     print(f"\nPanel abierto en {url}. Deja esta ventana abierta.")
     if not os.environ.get("PILOTO_NO_BROWSER"):
         threading.Timer(1.5, webbrowser.open, (url,)).start()
-    uvicorn.run(create_app(), host="127.0.0.1", port=8765, log_level="warning")
+    uvicorn.run(create_app(), host="127.0.0.1", port=8765, log_level="warning", server_header=False)
 
 
 async def check(cfg: Config) -> None:

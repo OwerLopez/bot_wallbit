@@ -25,12 +25,15 @@ PRICE = 500.0
 
 class FakeWallbit:
     """Imita la API documentada, con fallos inyectables."""
+    current = None
 
     def __init__(self, cash=100.0, checking=0.0, shares=None):
         self.cash, self.checking, self.shares = cash, checking, dict(shares or {})
         self.txs, self.posts, self.price = [], [], PRICE
         self.lose_response = self.drop_order = self.no_shares = False
         self.reject = 0
+        self.status, self.part = "COMPLETED", 1.0
+        FakeWallbit.current = self
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         path = req.url.path.removeprefix("/api/public/v1")
@@ -59,33 +62,36 @@ class FakeWallbit:
     def _fill(self, b):
         sign = 1 if b["direction"] == "BUY" else -1
         usd = b.get("amount") or b["shares"] * self.price
-        n = b.get("shares") or usd / self.price
+        n = (b.get("shares") or usd / self.price) * self.part
+        usd *= self.part
         self.cash -= sign * usd
         if not self.no_shares:
             self.shares[b["symbol"]] = self.shares.get(b["symbol"], 0) + sign * n
-        self.txs.append({"uuid": f"tx{len(self.txs)}", "type": "TRADE", "status": "COMPLETED", "source_amount": usd, "dest_amount": 0})
+        self.txs.append({"uuid": f"tx{len(self.txs)}", "type": "TRADE", "status": self.status, "source_amount": usd / self.part, "dest_amount": 0})
 
 
 def make(fake, tmp_path, live=True):
     cfg = Config("k", "https://x.test", live, 100.0, ("SPY", "QQQ", "SGOV"), tmp_path / "t.db")
     eng = Engine(cfg, api=Wallbit("k", cfg.base_url, httpx.MockTransport(fake)))
-    eng.ex.poll, eng.ex.patience = 0, 0.2
+    eng.ex.poll, eng.ex.patience = 0.001, 0.2
     return eng
 
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    async def snap(symbols):
-        return {s: None for s in symbols}
+    async def real(symbol, ttl=0):
+        """Segunda fuente de precio: coincide con el bróker de la prueba."""
+        return {"price": FakeWallbit.current.price, "sobre_media_200": True, "momento_20d_pct": -1, "volatilidad_anual_pct": 12}
 
-    async def none(*_):
-        return None
+    async def snap(symbols):
+        return {s: await real(s) for s in symbols}
 
     async def news():
         return []
 
     monkeypatch.setattr(market, "snapshot", snap)
-    monkeypatch.setattr(market, "yahoo", none)
+    monkeypatch.setattr(market, "yahoo", real)
+    monkeypatch.setattr(market, "quote", real)
     monkeypatch.setattr(market, "headlines", news)
     monkeypatch.setattr(market, "is_open", lambda at=None: True)
     monkeypatch.setattr(committee, "credentials", lambda: False)
@@ -94,6 +100,12 @@ def offline(monkeypatch):
 
 
 ARGS = {"amount": 40, "max_loss_pct": 4, "allow_funding": False, "text": ""}
+
+
+async def go_live(eng, **kw):
+    """Lo que hace la persona: ver el plan y aprobar exactamente ese."""
+    await eng.analyze(**{**ARGS, **kw})
+    return await eng.arm(eng.j.get("plan")["ticket"]["id"])
 
 
 async def until(eng, *states):
@@ -108,11 +120,11 @@ def test_ciclo_completo_invierte_y_verifica(tmp_path):
     async def go():
         fake = FakeWallbit()
         eng = make(fake, tmp_path)
-        await eng.arm(**ARGS)
+        await go_live(eng)
         await until(eng, "INVERTIDO")
         r = eng.receipt()
         assert len(fake.posts) == 2 and all(p["order_type"] == "MARKET" for p in fake.posts)
-        assert r["inversion_verificada"] and r["bitacora_integra"]
+        assert r["inversion_verificada"] and r["integridad_local"]
         assert sum(o["usd"] for o in r["operaciones"]) <= 40
         await eng.stop()
     asyncio.run(go())
@@ -147,8 +159,8 @@ def test_reinicio_concilia_sin_reenviar(tmp_path):
         eng = make(fake, tmp_path)
         m = eng._new_mandate(**ARGS)
         eng.j.put("armed", True)
-        eng.j.put("plan", {"decision": {}, "verdict": {"symbol": "SPY", "main": 0, "probe": 5.13}})
-        eng.j.new_intent(m["id"], "probe", "SPY", "BUY", 5.13, None, {"cash": 100, "shares": 0, "uuids": [], "price": 0})
+        eng.j.put("plan", {"decision": {}, "ticket": {"id": "p", "simbolo": "SPY", "principal": 0, "prueba": 5.13, "traspaso": 0}})
+        eng.j.new_intent(m["id"], "probe", "SPY", "BUY", 5.13, None, {"total": 100, "shares": 0, "uuids": [], "price": PRICE})
         fake._fill({"symbol": "SPY", "direction": "BUY", "amount": 5.13})  # se ejecutó justo antes del corte
         otro = make(fake, tmp_path)
         await otro.resume()
@@ -189,7 +201,7 @@ def test_rechazo_detiene_sin_insistir(tmp_path):
         fake = FakeWallbit()
         fake.reject = 412
         eng = make(fake, tmp_path)
-        await eng.arm(**ARGS)
+        await go_live(eng)
         await until(eng, "ERROR")
         assert len(fake.posts) == 1 and not eng.j.get("armed")
     asyncio.run(go())
@@ -199,7 +211,7 @@ def test_stop_loss_vende_solo_lo_de_piloto(tmp_path):
     async def go():
         fake = FakeWallbit(shares={"SPY": 3.0})
         eng = make(fake, tmp_path)
-        await eng.arm(**ARGS)
+        await go_live(eng)
         await until(eng, "INVERTIDO")
         fake.price = PRICE * 0.9
         await until(eng, "TERMINADO")
@@ -213,7 +225,9 @@ def test_bolsa_cerrada_no_envia(tmp_path, monkeypatch):
         monkeypatch.setattr(market, "is_open", lambda at=None: False)
         fake = FakeWallbit()
         eng = make(fake, tmp_path)
-        await eng.arm(**ARGS)
+        with pytest.raises(ValueError, match="cerrada"):
+            await go_live(eng)
+        await eng.assist(**ARGS)
         await until(eng, "ESPERANDO APERTURA")
         await eng.stop()
         assert fake.posts == []
@@ -225,9 +239,12 @@ def test_fondea_solo_con_permiso(tmp_path):
         for allow, ok in ((True, True), (False, False)):
             fake = FakeWallbit(cash=0, checking=100)
             eng = make(fake, tmp_path / str(allow)) if (tmp_path / str(allow)).mkdir() is None else None
-            await eng.arm(**{**ARGS, "allow_funding": allow})
-            await until(eng, "INVERTIDO", "ERROR")
-            assert (eng.state == "INVERTIDO") is ok
+            if ok:
+                await go_live(eng, allow_funding=allow)
+                await until(eng, "INVERTIDO")
+            else:
+                with pytest.raises(ValueError):
+                    await go_live(eng, allow_funding=allow)
             await eng.stop()
     asyncio.run(go())
 
@@ -239,23 +256,23 @@ def test_analizar_y_modo_lectura_nunca_operan(tmp_path):
         await eng.analyze(**ARGS)
         assert eng.state == "PLAN LISTO" and fake.posts == []
         with pytest.raises(ValueError):
-            await eng.arm(**ARGS)
+            await eng.arm(eng.j.get("plan")["ticket"]["id"])
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("cambio", [{"simbolo": "TSLA"}, {"monto": 500}, {"saldo": 1}, {"segundo": 400}, {"precio": 0}])
+@pytest.mark.parametrize("cambio", [{"simbolo": "TSLA"}, {"monto": 500}, {"saldo": 1}, {"segundo": 400}, {"segundo": None}, {"viejo": "atrasado"}, {"precio": 0}])
 def test_guardian_rechaza(cambio):
     v = review(mandate={"amount": cambio.get("monto", 40), "max_loss_pct": 4}, symbols=("SPY", "QQQ"), hard_cap=100,
                decision={"simbolo": cambio.get("simbolo", "SPY"), "fraccion": 1.0}, invest_cash=cambio.get("saldo", 100),
                checking=0, wallbit_price=cambio.get("precio", 500), second_price=cambio.get("segundo", 500), fee=(0.004, 0),
-               already_bought=False, rng=random.Random(1))
+               stale=cambio.get("viejo", ""), already_bought=False, rng=random.Random(1))
     assert not v.approved
 
 
 def test_ia_no_puede_exceder_el_monto():
     v = review(mandate={"amount": 40, "max_loss_pct": 4}, decision={"simbolo": "SPY", "fraccion": 99}, symbols=("SPY",),
                hard_cap=100, invest_cash=1000, checking=0, wallbit_price=500, second_price=500, fee=(0.004, 0), already_bought=False)
-    assert v.approved and v.total <= 40
+    assert v.approved and v.outlay <= 40
 
 
 @pytest.mark.parametrize("monto", [5, 6])
@@ -263,7 +280,7 @@ def test_cuenta_pequena_puede_invertir(monto):
     v = review(mandate={"amount": monto, "max_loss_pct": 4, "allow_funding": True}, decision={"simbolo": "SPY", "fraccion": 1},
                symbols=("SPY",), hard_cap=100, invest_cash=0, checking=6, wallbit_price=500, second_price=500, fee=(0.004, 0),
                already_bought=False)
-    assert v.approved and 1 <= v.funding <= 6 and v.total + v.fee_usd <= v.funding and v.probe >= 1 and v.main >= 1
+    assert v.approved and 1 <= v.funding <= 6 and v.outlay <= v.funding and v.probe >= 1 and v.main >= 1
 
 
 def test_calendario(monkeypatch):
@@ -295,11 +312,11 @@ def test_comision_acepta_ambos_formatos():
 
 def test_panel_exige_token_y_confirmacion(tmp_path):
     with TestClient(create_app(make(FakeWallbit(), tmp_path))) as c:
-        assert c.get("/api/status").status_code == 403
-        token = c.get("/").text.split('const TOKEN = "')[1].split('"')[0]
+        assert c.get("/api/real/status").status_code == 403
+        token = c.get("/").text.split('name="token" content="')[1].split('"')[0]
         h = {"X-Piloto-Token": token}
-        assert c.get("/api/status", headers=h).json()["account"]["ok"]
-        assert c.post("/api/arm", headers=h, json={"amount": 10, "confirm": "no"}).status_code == 400
+        assert c.get("/api/real/status", headers=h).json()["account"]["ok"]
+        assert c.post("/api/real/arm", headers=h, json={"plan": "a" * 16, "confirm": "no"}).status_code == 400
         assert c.get("/", headers={"Host": "malo.com"}).status_code == 400
 
 
@@ -323,7 +340,7 @@ def test_modo_guiado_verifica_sin_enviar_ordenes(tmp_path):
     async def go():
         fake = FakeWallbit(cash=0, checking=6)
         eng = make(fake, tmp_path, live=False)
-        await eng.arm(assisted=True, amount=5, max_loss_pct=4, allow_funding=True, text="")
+        await eng.assist(amount=5, max_loss_pct=4, allow_funding=True, text="")
         await until(eng, "TU TURNO")
         fake._fill({"symbol": "SPY", "direction": "BUY", "amount": eng.j.open_intents()[0]["amount"]})  # compra en la app
         await until(eng, "INVERTIDO")
@@ -340,7 +357,7 @@ def test_modo_guiado_se_puede_detener_y_repetir(tmp_path):
     async def go():
         eng = make(FakeWallbit(), tmp_path, live=False)
         for _ in range(2):
-            await eng.arm(assisted=True, **ARGS)
+            await eng.assist(**ARGS)
             await until(eng, "TU TURNO")
             await eng.stop()
         assert not eng.j.open_intents()
@@ -352,16 +369,16 @@ def test_fallo_pasajero_se_reintenta_y_el_definitivo_no(tmp_path, status, final)
     async def go():
         fake = FakeWallbit()
         eng = make(fake, tmp_path)
-        plan, fails = eng.make_plan, []
+        check, fails = eng._recheck, []
 
-        async def inestable(m):
+        async def inestable(*a):
             if len(fails) < 2:
                 fails.append(1)
                 raise WallbitError("caída", status)
-            return await plan(m)
+            return await check(*a)
 
-        eng.make_plan = inestable
-        await eng.arm(**ARGS)
+        eng._recheck = inestable
+        await go_live(eng)
         await until(eng, final)
         assert len(fake.posts) == (2 if final == "INVERTIDO" else 0)
         await eng.stop()
@@ -374,7 +391,7 @@ def test_analizar_no_puede_cruzarse_con_una_inversion(tmp_path):
         t = asyncio.create_task(eng.analyze(**ARGS))
         await asyncio.sleep(0)
         with pytest.raises(ValueError):
-            await eng.arm(**ARGS)
+            await eng.analyze(**ARGS)
         await t
     asyncio.run(go())
 
@@ -384,7 +401,7 @@ def test_si_la_duda_se_resuelve_retoma_la_vigilancia(tmp_path):
         fake = FakeWallbit()
         fake.no_shares = True  # la compra aparece, pero las acciones aún no se reflejan
         eng = make(fake, tmp_path)
-        await eng.arm(**ARGS)
+        await go_live(eng)
         await until(eng, "REVISAR")
         fake.no_shares = False
         fake.shares["SPY"] = fake.posts[0]["amount"] / PRICE

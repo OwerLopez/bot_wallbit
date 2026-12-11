@@ -3,39 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="token" content="__TOKEN__">
 <title>Proofline para Wallbit</title>
-<style>
-:root{--bg:#f5f7fa;--card:#fff;--ink:#0e1726;--mute:#5b677a;--line:#e1e7ef;--blue:#0b7fe0;--ok:#0a8f5b;--bad:#c8322b;--warn:#a86400}
-@media(prefers-color-scheme:dark){:root{--bg:#0b111a;--card:#121a26;--ink:#e9eff8;--mute:#93a1b6;--line:#223044;--blue:#3db3ff;--ok:#3ecf8e;--bad:#ff7a70;--warn:#ffb84d}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
-main{max-width:1120px;margin:0 auto;padding:24px 20px 60px}
-header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:20px}
-h1{font-size:24px;margin:0;letter-spacing:-.01em}h2{font-size:17px;margin:0 0 12px}
-.mute{color:var(--mute)}.small{font-size:14px}
-.tags{display:flex;flex-wrap:wrap;gap:8px}
-.tag{border:1px solid var(--line);border-radius:6px;padding:3px 10px;font-size:14px;background:var(--card)}
-.tag.ok{color:var(--ok)}.tag.bad{color:var(--bad)}.tag.warn{color:var(--warn)}
-.state{border-left:4px solid var(--blue);background:var(--card);padding:16px 20px;border-radius:8px;margin-bottom:20px}
-.state b{font-size:20px;display:block}.state.ok{border-color:var(--ok)}.state.bad{border-color:var(--bad)}
-.grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:20px;align-items:start}
-@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
-section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-bottom:20px}
-label{display:block;font-size:14px;margin:12px 0 4px}
-input[type=text],input[type=number]{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.check{display:flex;gap:10px;align-items:flex-start;margin-top:14px}
-button{font:inherit;font-weight:600;border-radius:8px;border:1px solid var(--line);padding:11px 16px;background:var(--card);color:var(--ink);cursor:pointer}
-button.main{background:#0868bd;border-color:#0868bd;color:#fff}button.danger{color:var(--bad);border-color:var(--bad)}
-button:disabled{opacity:.45;cursor:not-allowed}:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
-.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
-dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0}dt{color:var(--mute)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
-ul{list-style:none;margin:0;padding:0}li{padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}li:first-child{border-top:0}
-.op{margin-bottom:10px}.op p{margin:2px 0 0}
-.err{color:var(--bad);margin:12px 0 0;min-height:1.5em}
-time{color:var(--mute);font-size:13px;margin-right:8px;font-variant-numeric:tabular-nums}
-[hidden]{display:none!important}
-</style>
+<link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 <main>
@@ -58,7 +28,7 @@ time{color:var(--mute);font-size:13px;margin-right:8px;font-variant-numeric:tabu
     <label class="check"><input id="fund" type="checkbox"><span>Puede pasar dinero de mi cuenta corriente a inversión si hace falta</span></label>
     <div class="row"><button id="analyze">Analizar sin invertir</button></div>
     <div id="livebox">
-      <label for="confirm">Para invertir dinero real, escribe INVERTIR</label>
+      <label for="confirm">Para ejecutar el plan analizado con dinero real, escribe INVERTIR (vale 2 minutos)</label>
       <input id="confirm" type="text" autocomplete="off">
       <div class="row"><button class="main" id="arm" disabled>Activar Proofline</button></div>
     </div>
@@ -89,106 +59,6 @@ time{color:var(--mute);font-size:13px;margin-right:8px;font-variant-numeric:tabu
 </div>
 </div>
 </main>
-<script>
-const TOKEN = "__TOKEN__";
-const $ = id => document.getElementById(id);
-const usd = n => Number(n || 0).toLocaleString("en-US", {style: "currency", currency: "USD"});
-const KIND = {probe: "Compra de prueba", main: "Compra principal", exit: "Venta", fund: "Traspaso", manual: "Compra en la app", manual_exit: "Venta en la app"};
-const STATE = {SENDING: "enviando", SENT: "pendiente de confirmar", UNKNOWN: "en duda, se está buscando", FILLED: "confirmada", REJECTED: "rechazada"};
-let live = false;
-
-function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
-function fill(node, ...kids) { node.replaceChildren(...kids); }
-
-async function call(path, body) {
-  const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Piloto-Token": TOKEN, "Content-Type": "application/json"}, body: body && JSON.stringify(body)});
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Revisa el monto y la pérdida máxima.");
-  return data;
-}
-const form = () => ({text: $("text").value, amount: Number($("amount").value), max_loss_pct: Number($("loss").value), allow_funding: $("fund").checked});
-
-async function act(btn, fn) {
-  $("err").textContent = ""; btn.disabled = true;
-  try { render(await fn()); } catch (e) { $("err").textContent = e.message; }
-  btn.disabled = false; gate();
-}
-function gate() { $("arm").disabled = !(live && $("confirm").value.trim().toUpperCase() === "INVERTIR" && Number($("amount").value) > 0); }
-
-$("text").addEventListener("input", e => {
-  const t = e.target.value.replace(/(\d),(?=\d{3}(?!\d))/g, "$1").replace(/,(?=\d)/g, ".");
-  const loss = t.match(/(\d+(?:\.\d+)?)\s*(?:%|por ?ciento)/i);
-  const money = t.match(/\$\s*(\d+(?:\.\d+)?)/) || t.match(/(\d+(?:\.\d+)?)\s*(?:usd|d[oó]lar)/i);
-  if (loss) $("loss").value = loss[1];
-  if (money) $("amount").value = money[1];
-  gate();
-});
-$("amount").addEventListener("input", gate); $("confirm").addEventListener("input", gate);
-$("analyze").onclick = e => act(e.target, () => call("/api/analyze", form()));
-$("arm").onclick = e => act(e.target, async () => { const r = await call("/api/arm", {...form(), confirm: $("confirm").value}); $("confirm").value = ""; return r; });
-$("assist").onclick = e => act(e.target, () => call("/api/assist", form()));
-$("stop").onclick = e => act(e.target, () => call("/api/stop", {}));
-$("sell").onclick = e => { if (confirm("¿Vender toda la posición de Proofline a precio de mercado?")) act(e.target, () => call("/api/sell", {})); };
-$("receipt").onclick = async () => {
-  const blob = new Blob([JSON.stringify(await call("/api/receipt"), null, 2)], {type: "application/json"});
-  const a = el("a"); a.href = URL.createObjectURL(blob); a.download = "recibo-proofline.json"; a.click(); URL.revokeObjectURL(a.href);
-};
-
-function rows(dl, pairs) { fill(dl, ...pairs.flatMap(([k, v]) => [el("dt", k), el("dd", v)])); }
-
-function render(s) {
-  live = s.live;
-  $("st").textContent = s.state; $("msg").textContent = s.message;
-  $("state").className = "state " + (s.state === "INVERTIDO" ? "ok" : ["ERROR", "REVISAR", "PLAN RECHAZADO", "VENDE AHORA"].includes(s.state) ? "bad" : "");
-  $("livebox").hidden = !s.live; $("liveoff").hidden = s.live;
-  fill($("tags"),
-    el("span", s.account.ok ? "Wallbit vinculado" : "Wallbit sin vincular", "tag " + (s.account.ok ? "ok" : "bad")),
-    el("span", s.live ? "Dinero real activado" : "Solo lectura", "tag " + (s.live ? "warn" : "")),
-    el("span", s.market_open ? "Bolsa abierta" : "Bolsa cerrada · abre " + new Date(s.next_open).toLocaleString("es", {weekday: "short", hour: "2-digit", minute: "2-digit"}), "tag " + (s.market_open ? "ok" : "")),
-    el("span", s.ai ? "Comité Claude" : "Decide por reglas", "tag"));
-  const a = s.account;
-  if (a.ok) {
-    const dl = el("dl");
-    rows(dl, [["Cuenta corriente", usd(a.checking)], ["Disponible para invertir", usd(a.invest_cash)], ["Comisión por operación", a.fee_pct + "%"],
-      ...Object.entries(a.holdings).map(([k, v]) => [k, Number(v).toFixed(6) + " acc."])]);
-    fill($("account"), dl);
-  } else fill($("account"), el("p", a.error || "Cargando…", "mute"));
-
-  const d = s.plan && s.plan.decision, v = s.plan && s.plan.verdict;
-  if (d) {
-    const block = (t, x) => { const b = el("div", null, "op"); b.append(el("strong", t), el("p", x)); return b; };
-    const kids = [block("Elige " + d.simbolo + " · " + d.fuente, d.razon)];
-    if (d.a_favor !== d.razon) kids.push(block("A favor", d.a_favor));
-    kids.push(block("En contra", d.en_contra)); if (d.nota) kids.push(el("p", d.nota, "mute small"));
-    $("decision").className = ""; fill($("decision"), ...kids);
-    $("checksec").hidden = false;
-    fill($("checks"), ...v.checks.map(c => { const li = el("li"); li.append(el("strong", c.ok ? "✓ " : "✕ "), c.text); li.style.color = c.ok ? "" : "var(--bad)"; return li; }));
-  } else { $("decision").className = "mute"; $("decision").textContent = "Aún no hay análisis. Escribe tu mandato y pulsa «Analizar sin invertir»."; $("checksec").hidden = true; }
-
-  const p = s.position;
-  $("possec").hidden = !p.symbol; $("sell").hidden = !(s.holding && s.live);
-  if (p.symbol) rows($("position"), [["Activo", p.symbol], ["Acciones", p.shares.toFixed(6)], ["Invertido", usd(p.cost)], ["Valor actual", usd(p.value)], ["Resultado", p.pnl_pct.toFixed(2) + "%"], ["Límite de pérdida", p.stop_pct + "%"]]);
-
-  const ops = [...s.intents, ...s.open.filter(o => !s.intents.some(i => i.id === o.id))];
-  $("recsec").hidden = !ops.length;
-  fill($("ops"), ...ops.map(i => {
-    const li = el("li"); li.append(el("strong", `${KIND[i.kind]} · ${i.symbol} · ${STATE[i.state]}`));
-    const r = i.result;
-    if (i.state === "FILLED" && r.uuid) li.append(el("div", `${r.shares.toFixed(6)} acciones a ${usd(r.price)} = ${usd(r.usd)}. Efectivo: ${usd(r.cash_before)} → ${usd(r.cash_after)}`), el("div", "Transacción Wallbit " + r.uuid, "mute small"));
-    if (r.error) li.append(el("div", r.error, "mute small"));
-    if (!s.running && s.open.some(o => o.id === i.id)) {
-      const b = el("button", "Comprobé en la app que no se ejecutó");
-      b.onclick = () => { if (confirm("¿Seguro que no aparece en tu app de Wallbit? Si sí se ejecutó, podrías comprar dos veces.")) act(b, () => call("/api/resolve", {intent: i.id})); };
-      li.append(el("br"), b);
-    }
-    return li;
-  }));
-  fill($("events"), ...s.events.map(e => { const li = el("li"); li.append(el("time", new Date(e.ts).toLocaleTimeString("es")), e.text); return li; }));
-  if (!$("amount").value) $("amount").placeholder = "máx. " + s.hard_cap;
-  gate();
-}
-async function tick() { try { render(await call("/api/status")); } catch (e) { $("st").textContent = "SIN CONEXIÓN"; $("msg").textContent = "El panel no responde. Revisa la ventana donde se ejecuta Proofline."; $("state").className = "state bad"; } }
-tick(); setInterval(tick, 3000);
-</script>
+<script src="/static/app.js"></script>
 </body>
 </html>

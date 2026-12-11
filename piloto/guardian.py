@@ -3,24 +3,36 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, ROUND_UP, Decimal
 
-MIN_ORDER = 1.0
+MIN_ORDER = Decimal(1)
+CENT = Decimal("0.01")
 
 
-def cents(x: float) -> float:
-    return float(Decimal(str(x)).quantize(Decimal("0.01"), ROUND_DOWN))
+def dec(x: float | str) -> Decimal:
+    return Decimal(str(x))
+
+
+def down(x: Decimal) -> Decimal:
+    return max(Decimal(0), x).quantize(CENT, ROUND_DOWN)
+
+
+def fee_for(amount: float, fee: tuple[float, float]) -> float:
+    """Comisión de una orden, redondeada hacia arriba: nunca se subestima."""
+    return float((dec(amount) * dec(fee[0]) + dec(fee[1])).quantize(CENT, ROUND_UP))
 
 
 @dataclass
 class Verdict:
     approved: bool = False
     symbol: str = ""
-    total: float = 0.0
+    total: float = 0.0    # se convierte en acciones
     probe: float = 0.0
     main: float = 0.0
     funding: float = 0.0
     fee_usd: float = 0.0
+    outlay: float = 0.0   # lo que sale de tu cuenta: total + comisión
+    even_pct: float = 0.0
     checks: list[dict] = field(default_factory=list)
 
     def check(self, ok: bool, text: str) -> bool:
@@ -30,7 +42,7 @@ class Verdict:
 
 def validate_mandate(m: dict, hard_cap: float) -> str | None:
     if not (2 <= m["amount"] <= hard_cap):
-        return f"El monto debe estar entre $2 y tu tope de ${hard_cap:g} (PILOTO_HARD_CAP_USD)."
+        return f"El monto debe estar entre $2 y tu tope de ${hard_cap:g}."
     if not (1 <= m["max_loss_pct"] <= 10):
         return "La pérdida máxima debe estar entre 1% y 10%."
     return None
@@ -38,7 +50,7 @@ def validate_mandate(m: dict, hard_cap: float) -> str | None:
 
 def review(*, mandate: dict, decision: dict, symbols: tuple[str, ...], hard_cap: float, invest_cash: float,
            checking: float, wallbit_price: float, second_price: float | None, fee: tuple[float, float],
-           already_bought: bool, rng: random.Random | None = None) -> Verdict:
+           already_bought: bool, stale: str = "", rng: random.Random | None = None) -> Verdict:
     rng = rng or random.Random()
     v = Verdict(symbol=decision["simbolo"])
     error = validate_mandate(mandate, hard_cap)
@@ -46,34 +58,39 @@ def review(*, mandate: dict, decision: dict, symbols: tuple[str, ...], hard_cap:
     ok &= v.check(v.symbol in symbols, f"{v.symbol} está en la lista permitida")
     ok &= v.check(not already_bought, "No hay otra compra de este mandato")
     ok &= v.check(wallbit_price > 0, f"Wallbit cotiza {v.symbol} a ${wallbit_price:,.2f}")
-    if second_price:
+    if second_price and wallbit_price > 0:
         gap = abs(wallbit_price / second_price - 1) * 100
-        ok &= v.check(gap <= 3, f"Precio contrastado con segunda fuente (diferencia {gap:.2f}%)")
+        ok &= v.check(gap <= 3, f"Precio contrastado con una segunda fuente (diferencia {gap:.2f}%)")
+        ok &= v.check(not stale, stale or "Los precios son recientes")
     else:
-        v.check(True, "Segunda fuente de precio no disponible; se usa solo Wallbit")
+        ok &= v.check(False, "Sin segunda fuente de precio: no se compra a ciegas")
 
-    target = cents(mandate["amount"] * min(1.0, max(0.0, decision["fraccion"])))
-    if target * 1.02 > invest_cash and mandate.get("allow_funding"):
+    pct, fixed = dec(fee[0]), dec(fee[1])
+    # El mandato es el tope de desembolso: la comisión sale de ahí (1 centavo de margen por orden).
+    reserve = 2 * (fixed + CENT) if pct or fixed else Decimal(0)
+    target = dec(mandate["amount"]) * min(Decimal(1), max(Decimal(0), dec(decision["fraccion"])))
+    total, cash = down((target - reserve) / (1 + pct)), dec(invest_cash)
+    if target > cash and mandate.get("allow_funding"):
         # 1 USD es el mínimo de la API; si no alcanza, pasa lo que haya y reduce la compra.
-        need = min(cents(checking), max(1.0, cents(target * 1.02 - invest_cash) + 0.01))
+        need = min(down(dec(checking)), max(Decimal(1), down(target - cash) + CENT))
         if need >= 1:
-            v.funding = cents(need)
-    total = cents(min(target, (invest_cash + v.funding) * 0.98))
-    ok &= v.check(total >= 2 * MIN_ORDER,
-                  f"Monto a invertir: ${total:.2f}" if total >= 2 * MIN_ORDER else
+            v.funding = float(need)
+    total = min(total, down((cash + dec(v.funding) - reserve) / (1 + pct)))
+    enough = total >= 2 * MIN_ORDER
+    ok &= v.check(enough, f"Monto a invertir: ${total:.2f}" if enough else
                   f"Saldo insuficiente: ${invest_cash:.2f} en inversión y ${checking:.2f} en cuenta")
-    if total >= 2 * MIN_ORDER:
-        # Centavos aleatorios: la huella que permite reconocer la orden, porque la API no da un id.
-        base = 5.0 if total >= 20 else 1.0
-        v.probe = cents(base + rng.randint(1, 49) / 100)
-        rest = cents(total - v.probe)
+    if enough:
+        # Centavos aleatorios: ayudan a reconocer la orden, porque la API no documenta un identificador.
+        probe = down((Decimal(5) if total >= 20 else Decimal(1)) + Decimal(rng.randint(1, 49)) / 100)
+        rest = total - probe
         if rest < MIN_ORDER:
-            v.probe, rest = total, 0.0
-        v.main, v.total = rest, cents(v.probe + rest)
-        orders = 1 + (rest > 0)
-        v.fee_usd = round(v.total * fee[0] + fee[1] * orders, 2)
-        v.check(True, f"Comisión estimada de compra: ${v.fee_usd:.2f} ({fee[0] * 100:.2f}%)")
-        even = 2 * v.fee_usd / v.total * 100
-        v.check(True, f"Para empezar a ganar debe subir más de {even:.2f}% (comisión de compra y venta)")
+            probe, rest = total, Decimal(0)
+        v.probe, v.main, v.total = float(probe), float(rest), float(total)
+        v.fee_usd = round(sum(fee_for(x, fee) for x in (v.probe, v.main) if x), 2)
+        v.outlay = round(v.total + v.fee_usd, 2)
+        v.even_pct = round(2 * v.fee_usd / v.total * 100, 2)
+        ok &= v.check(dec(v.outlay) <= dec(mandate["amount"]),
+                      f"Desembolso máximo: ${v.outlay:.2f}, comisión incluida (${v.fee_usd:.2f})")
+        v.check(True, f"Para empezar a ganar debe subir más de {v.even_pct:.2f}% (comisión de compra y venta)")
     v.approved = bool(ok)
     return v

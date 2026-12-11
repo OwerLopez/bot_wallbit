@@ -22,9 +22,11 @@ flowchart LR
 ```
 
 - **La IA propone, el código dispone.** El comité nunca ve tu clave ni puede enviar órdenes. El guardián comprueba monto, lista de activos, saldo, precio y comisión.
-- **Nunca compra dos veces por error.** Guarda la intención antes de enviar. Si se pierde la respuesta, busca la orden en tu historial en lugar de repetirla.
+- **Evita compras duplicadas.** La base de datos admite una sola orden pendiente y un solo envío por etapa, también entre procesos. Si se pierde la respuesta, busca la orden en tu historial en lugar de repetirla.
 - **Prueba antes de arriesgar.** Primero compra unos 5 USD y, solo si Wallbit lo confirma, invierte el resto.
-- **Recibo verificable.** Cruza la transacción de Wallbit con el cambio real de acciones y efectivo. La bitácora va encadenada con SHA-256.
+- **Apruebas un plan concreto.** Vale 2 minutos. Si cambia el precio, la comisión o el saldo, no compra y pide confirmar de nuevo.
+- **Recibo con evidencia.** Compara activo, lado, importe, acciones y efectivo con Wallbit. Si algo no cuadra o hay dos transacciones posibles, queda en revisión y nunca como confirmado. La cadena SHA-256 solo controla la integridad local.
+- **Monto = tope.** El mandato incluye la comisión: nunca se planea gastar más.
 - **Solo vende lo que compró.** Las acciones que ya tenías no se tocan.
 
 ## Vincular tu cuenta
@@ -38,7 +40,7 @@ python -m venv .venv
 ```
 
 1. Crea la clave en [developer.wallbit.io/dashboard](https://developer.wallbit.io/dashboard) → **Agents** → **Create agent**, con permisos `read` y `trade`. No hace falta `Wallsync`.
-2. Pégala cuando `conectar` la pida. Se guarda solo en tu `.env`, que está excluido de git. El panel se abre solo.
+2. Pégala cuando `conectar` la pida. Se guarda en el almacén seguro de tu sistema, no en archivos. El panel se abre solo.
 3. Abre <http://127.0.0.1:8765>, escribe tu mandato y pulsa **Analizar sin invertir**.
 4. Con clave `read`, pulsa **Guiarme para invertir**. Con `trade`, escribe `INVERTIR` y pulsa **Activar Proofline**.
 
@@ -73,8 +75,9 @@ No está garantizado, y lo medimos. `python -m piloto validar` prueba las reglas
 
 ## Límites conocidos
 
+- **Aún no se ha ejecutado ninguna orden real.** La conciliación se probó con fallos simulados; falta contrastarla con una operación real de Wallbit.
 - Opera en horario de la bolsa de EE. UU. Fuera de él, espera la apertura.
-- El límite de pérdida se vigila desde tu computadora: **debe quedar encendida**. No es una orden en el bróker, así que una caída brusca puede superarlo.
+- El límite de pérdida se vigila desde tu computadora: **debe quedar encendida**. No es una orden en el bróker (la API anuncia órdenes `STOP`, todavía sin integrar), así que una caída brusca puede superarlo.
 - Universo por defecto: `SPY`, `QQQ` y `SGOV`. Se cambia en `.env`.
 
 ## Estructura
@@ -89,7 +92,8 @@ No está garantizado, y lo medimos. `python -m piloto validar` prueba las reglas
 | [market.py](piloto/market.py) | Calendario bursátil y señales |
 | [journal.py](piloto/journal.py) | Bitácora encadenada |
 | [mcp_server.py](piloto/mcp_server.py) | Herramientas MCP de solo consulta y freno |
-| [server.py](piloto/server.py) | Panel local |
+| [sim.py](piloto/sim.py) | Bróker de simulación con precios reales (API lista; falta su pantalla) |
+| [server.py](piloto/server.py) | Panel local y sus controles de seguridad |
 
 Pruebas: `.venv\Scripts\python -m pytest`. Usan un Wallbit simulado solo para provocar fallos; el agente siempre habla con la API real.
 

@@ -1,45 +1,76 @@
-"""Ejecutor: envía una orden UNA vez y demuestra si se ejecutó.
+"""Ejecutor: envía una orden UNA vez y exige evidencia antes de darla por ejecutada.
 
-Wallbit no documenta id de orden, cancelación ni idempotencia. Por eso:
-  1. se guarda la intención en disco antes de enviar;
-  2. jamás se reenvía: ante la duda, se concilia contra el historial y el portafolio;
-  3. solo cuenta como ejecutada si coinciden transacción COMPLETED y cambio de acciones.
+La documentación de Wallbit no describe un identificador de orden ni idempotencia. Por eso:
+  1. la intención se guarda en disco antes de enviar;
+  2. jamás se reenvía: ante la duda se concilia contra historial, acciones y efectivo;
+  3. cada campo se compara y, si Wallbit no lo entrega, se declara así;
+  4. dos candidatas posibles, o cifras que no cuadran, dejan la orden en revisión.
 """
 from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime, timedelta, timezone
 
-from .journal import Journal
+from .journal import Duplicate, Journal
 from .wallbit import AmbiguousWrite, Wallbit, WallbitError
 
-DEAD = {"CANCELLED", "CANCELED", "REJECTED", "FAILED", "EXPIRED", "ERROR", "DECLINED"}
+DONE = {"COMPLETED", "FILLED", "EXECUTED", "SETTLED"}
+DEAD = {"REJECTED": "REJECTED", "FAILED": "REJECTED", "ERROR": "REJECTED", "DECLINED": "REJECTED",
+        "CANCELLED": "CANCELLED", "CANCELED": "CANCELLED", "EXPIRED": "EXPIRED"}
+FIAT = {"USD", "EUR", "ARS", "MXN", "USDC", "USDT", "BOB", "COP", "PEN", "DOP", "BRL", "PHP", "CLP", "GTQ", "PAB", "CRC"}
 EPS = 1e-7
+MARGIN = 0.05        # diferencia tolerada entre efectivo, acciones y precio
+MISMATCH_LIMIT = 3   # lecturas seguidas que no cuadran antes de pedir revisión
 
 
 class NeedsReview(Exception):
-    """Hay una operación sin confirmar: se bloquea cualquier compra nueva."""
+    """Hay una operación sin confirmar: se bloquea cualquier orden nueva."""
 
 
-def usd_of(tx: dict) -> float:
-    return max(float(tx.get("source_amount") or 0), float(tx.get("dest_amount") or 0))
+def _code(tx: dict, side: str) -> str:
+    value = tx.get(f"{side}_currency")
+    return str((value or {}).get("code", "") if isinstance(value, dict) else value or "").upper()
+
+
+def read_tx(tx: dict) -> dict:
+    """Extrae lo que Wallbit entregue de una transacción. Lo ausente queda en None."""
+    info = tx.get("trade_info") or {}
+    src, dst = _code(tx, "source"), _code(tx, "dest")
+    stock = next((c for c in (src, dst) if c and c not in FIAT), None)
+    symbol = info.get("symbol") or tx.get("symbol") or stock
+    side = info.get("direction") or tx.get("direction") or (("BUY" if stock == dst else "SELL") if stock else None)
+    a, b = float(tx.get("source_amount") or 0), float(tx.get("dest_amount") or 0)
+    usd = (a if stock == dst else b) if stock else max(a, b)
+    try:
+        at = datetime.fromisoformat(str(tx.get("created_at")).replace("Z", "+00:00"))
+        at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+    except ValueError:
+        at = None
+    return {"uuid": tx.get("uuid"), "symbol": symbol and str(symbol).upper(), "side": side and str(side).upper(), "usd": usd, "at": at,
+            "shares": float(info.get("shares") or 0) or None, "price": float(info.get("share_price") or 0) or None,
+            "status": str(tx.get("status", "")).upper(), "settled": info.get("settlement_date")}
 
 
 class Executor:
     def __init__(self, api: Wallbit, journal: Journal, *, poll: float = 5, patience: float = 900):
         self.api, self.j, self.poll, self.patience = api, journal, poll, patience
 
-    async def order(self, mandate: str, kind: str, symbol: str, side: str, *,
-                    amount: float | None = None, shares: float | None = None, price: float = 0) -> dict:
-        if self.j.open_intents():
-            raise NeedsReview("Hay una operación anterior sin confirmar.")
-        holdings, known = await self.api.holdings(), await self.api.trades()
-        before = {"cash": holdings.get("USD", 0.0), "shares": holdings.get(symbol, 0.0),
-                  "uuids": [t["uuid"] for t in known], "price": price}
-        iid = self.j.new_intent(mandate, kind, symbol, side, amount, shares, before)
+    async def snapshot(self, symbol: str) -> dict:
+        """Foto previa: efectivo total (así un traspaso interno no confunde), acciones e historial conocido."""
+        holdings, checking, known = await asyncio.gather(self.api.holdings(), self.api.checking(), self.api.trades())
+        return {"cash": holdings.get("USD", 0.0), "checking": checking, "total": holdings.get("USD", 0.0) + checking,
+                "shares": holdings.get(symbol, 0.0), "uuids": [t["uuid"] for t in known]}
+
+    async def order(self, mandate: str, kind: str, symbol: str, side: str, *, amount: float | None = None,
+                    shares: float | None = None, price: float = 0, plan: str = "") -> dict:
+        before = {**await self.snapshot(symbol), "price": price}
+        try:
+            iid = self.j.new_intent(mandate, kind, symbol, side, amount, shares, before, plan=plan)
+        except Duplicate as exc:
+            raise NeedsReview(str(exc)) from exc
         size = f"${amount:.2f}" if amount is not None else f"{shares:g} acciones"
-        verb = "compra" if side == "BUY" else "venta"
-        self.j.log("orden", f"Enviando {verb} de {size} de {symbol}", intent=iid)
+        self.j.log("orden", f"Enviando {'compra' if side == 'BUY' else 'venta'} de {size} de {symbol}", intent=iid, plan=plan)
         try:
             ack = await self.api.create_trade(symbol, side, amount=amount, shares=shares)
         except WallbitError as exc:
@@ -50,74 +81,150 @@ class Executor:
             self.j.set_intent(iid, "UNKNOWN", error=str(exc))
             self.j.log("duda", f"{exc} No se reenvía: se busca en el historial.", intent=iid)
         else:
-            self.j.set_intent(iid, "SENT", ack=ack.get("status"))
+            order_id = next((ack[k] for k in ("uuid", "id", "order_id") if ack.get(k)), None)
+            self.j.set_intent(iid, "ACCEPTED", ack=ack.get("status"), order_id=order_id)
             self.j.log("orden", f"Wallbit recibió la orden ({ack.get('status', 'sin estado')}). Falta confirmarla.", intent=iid)
         return await self.reconcile(iid)
 
-    def _match(self, intent: dict, trades: list[dict]) -> dict | None:
-        uuid = intent["result"].get("uuid")
-        if uuid:
-            return next((t for t in trades if t["uuid"] == uuid), None)
+    # ---------- conciliación ----------
+    def _candidates(self, intent: dict, trades: list[dict]) -> list[dict]:
+        bound = intent["result"].get("uuid")
+        if bound:
+            return [t for t in trades if t["uuid"] == bound]
+        if order_id := intent["result"].get("order_id"):
+            if exact := [t for t in trades if t["uuid"] == order_id]:
+                return exact
         taken = set(intent["before"]["uuids"])
         taken |= {i["result"].get("uuid") for i in self.j.intents() if i["id"] != intent["id"]}
         by_amount = intent["amount"] is not None
         expected = intent["amount"] if by_amount else (intent["shares"] or 0) * intent["before"]["price"]
         exact = by_amount and intent["kind"] != "manual"  # a mano, la persona puede redondear
         tolerance = max(0.10, expected * (0.02 if exact else 0.15))
-        fresh = [t for t in trades if t["uuid"] not in taken and abs(usd_of(t) - expected) <= tolerance]
-        return min(fresh, key=lambda t: abs(usd_of(t) - expected)) if fresh else None
+        since = datetime.fromisoformat(intent["created"]) - timedelta(minutes=5)
+        out = []
+        for t in trades:
+            f = read_tx(t)
+            if (t["uuid"] not in taken and abs(f["usd"] - expected) <= tolerance and f["symbol"] in (None, intent["symbol"])
+                    and f["side"] in (None, intent["side"]) and (f["at"] is None or f["at"] >= since)):
+                out.append(t)
+        return out
 
     async def check_once(self, iid: str) -> dict:
         """Una pasada de conciliación. Solo lee de Wallbit."""
         intent = self.j.intent(iid)
-        tx = self._match(intent, await self.api.trades())
-        if not tx:
+        found = self._candidates(intent, await self.api.trades())
+        if not found:
             return intent
-        holdings = await self.api.holdings()
-        sign = 1 if intent["side"] == "BUY" else -1
-        delta = (holdings.get(intent["symbol"], 0.0) - intent["before"]["shares"]) * sign
-        status = str(tx.get("status", "")).upper()
+        if len(found) > 1:
+            if intent["state"] != "DIVERGENT":
+                self.j.set_intent(iid, "DIVERGENT", error="Hay más de una transacción posible en tu historial.",
+                                  candidates=[t["uuid"] for t in found])
+                self.j.log("revision", "Dos transacciones podrían ser esta orden: no se confirma ninguna.", intent=iid)
+            return self.j.intent(iid)
+
+        tx, symbol, before = read_tx(found[0]), intent["symbol"], intent["before"]
         if intent["result"].get("uuid") != tx["uuid"]:
             self.j.set_intent(iid, intent["state"], uuid=tx["uuid"])
-            self.j.log("prueba", f"Transacción encontrada en Wallbit ({status})", intent=iid, uuid=tx["uuid"])
-        if status in DEAD:
-            self.j.set_intent(iid, "REJECTED", tx_status=status)
-            self.j.log("rechazo", f"Wallbit marcó la orden como {status}", intent=iid)
-        elif status == "COMPLETED" and delta > EPS:
-            info, usd = tx.get("trade_info") or {}, usd_of(tx)
-            self.j.set_intent(
-                iid, "FILLED", tx_status=status, shares=delta, usd=usd,
-                price=float(info.get("share_price") or 0) or usd / delta,
-                settled=info.get("settlement_date") or tx.get("created_at"),
-                cash_before=intent["before"]["cash"], cash_after=holdings.get("USD", 0.0))
-            self.j.log("confirmado", f"Ejecutada: {delta:.6f} acciones de {intent['symbol']} por ${usd:.2f}",
-                       intent=iid, uuid=tx["uuid"])
+            self.j.log("prueba", f"Transacción encontrada en Wallbit ({tx['status']})", intent=iid, uuid=tx["uuid"])
+        holdings, checking = await asyncio.gather(self.api.holdings(), self.api.checking())
+        sign = 1 if intent["side"] == "BUY" else -1
+        delta = (holdings.get(symbol, 0.0) - before["shares"]) * sign
+        cash = (before["total"] - holdings.get("USD", 0.0) - checking) * sign
+        price = tx["price"] or float((await self.api.asset(symbol)).get("price") or 0)
+        worth = delta * price
+        slack = max(0.05, worth * MARGIN)
+        done, dead = tx["status"] in DONE, DEAD.get(tx["status"])
+
+        if delta <= EPS:  # las acciones aún no se reflejan
+            if dead:
+                self.j.set_intent(iid, dead, tx_status=tx["status"])
+                self.j.log("rechazo", f"Wallbit marcó la orden como {tx['status']}", intent=iid)
+            elif not done and intent["state"] in ("SENDING", "UNKNOWN", "WAITING"):
+                self.j.set_intent(iid, "ACCEPTED", tx_status=tx["status"])
+            return self.j.intent(iid)
+        if not (done or dead or "PARTIAL" in tx["status"]):
+            return self.j.intent(iid)
+
+        fields = [
+            self._field("Activo", symbol, tx["symbol"], tx["symbol"] == symbol),
+            self._field("Lado", intent["side"], tx["side"], tx["side"] == intent["side"]),
+            self._field("Fecha", f"después de {intent['created']}", tx["at"] and tx["at"].isoformat(), True),
+            self._field("Acciones en tu cuenta", f"{worth / price if price else 0:.6f}", f"{delta:.6f}",
+                        not tx["shares"] or abs(tx["shares"] - delta) <= max(EPS, delta * 0.001)),
+            self._field("Importe", f"${tx['usd']:.2f}", f"${worth:.2f} en acciones",
+                        not done or abs(tx["usd"] - worth) <= slack),
+            self._field("Efectivo", f"${worth:.2f}", f"${cash:.2f}", abs(cash - worth) <= slack),
+        ]
+        if any(f["ok"] is False for f in fields):
+            misses = intent["result"].get("misses", 0) + 1
+            state = "DIVERGENT" if misses >= MISMATCH_LIMIT else intent["state"]
+            why = "No cuadra: " + ", ".join(f["campo"].lower() for f in fields if f["ok"] is False) + "."
+            self.j.set_intent(iid, state, misses=misses, evidence=fields, error=why)
+            if state == "DIVERGENT" and intent["state"] != "DIVERGENT":
+                self.j.log("revision", why + " No se confirma la orden.", intent=iid)
+            return self.j.intent(iid)
+
+        usd = tx["usd"] if done else round(worth, 2)
+        self.j.record_fill(iid, delta, usd)
+        state = "FILLED" if done else dead or "PARTIAL"
+        self.j.set_intent(iid, state, tx_status=tx["status"], shares=delta, usd=usd, price=usd / delta, misses=0, error="",
+                          verified=True, evidence=fields, settled=tx["settled"] or (tx["at"] and tx["at"].isoformat()),
+                          outlay=round(cash, 4), fee=round(max(0.0, (cash - usd) * sign), 4),
+                          cash_before=before["total"], cash_after=holdings.get("USD", 0.0) + checking)
+        if state != intent["state"]:
+            label = {"FILLED": "Ejecutada", "PARTIAL": "Ejecución parcial"}.get(state, f"Quedó {state} tras ejecutarse en parte")
+            self.j.log("confirmado", f"{label}: {delta:.6f} acciones de {symbol} por ${usd:.2f}", intent=iid, uuid=tx["uuid"])
         return self.j.intent(iid)
+
+    @staticmethod
+    def _field(name: str, approved: str, reported: str | None, ok: bool) -> dict:
+        """ok=None significa que Wallbit no entrega ese dato."""
+        return {"campo": name, "esperado": approved, "wallbit": reported, "ok": ok if reported is not None else None}
 
     async def reconcile(self, iid: str) -> dict:
         deadline = time.monotonic() + self.patience
         while True:
             try:
                 intent = await self.check_once(iid)
-                if intent["state"] in ("FILLED", "REJECTED"):
+                if intent["state"] in ("FILLED", "REJECTED", "CANCELLED", "EXPIRED"):
                     return intent
+                if intent["state"] == "DIVERGENT":
+                    raise NeedsReview(f"{intent['result']['error']} Revísala en la app de Wallbit; Proofline no la repetirá.")
             except WallbitError as exc:
                 self.j.log("aviso", f"No se pudo consultar: {exc}")
             if time.monotonic() >= deadline:
+                if self.j.intent(iid)["state"] != "PARTIAL":
+                    self.j.set_intent(iid, "UNKNOWN")
                 raise NeedsReview("La orden no se confirmó a tiempo. Revísala en la app de Wallbit; Proofline no la repetirá.")
             await asyncio.sleep(self.poll)
 
-    async def fund(self, mandate: str, amount: float) -> dict:
+    def settle_by_user(self, iid: str, executed: bool, shares_now: float) -> None:
+        """La persona lo comprobó en la app. Queda como declarado, nunca como verificado."""
+        i = self.j.intent(iid)
+        if not executed:
+            return self.j.set_intent(iid, "REJECTED", verified=False, error="Marcada por ti como no ejecutada")
+        if i["kind"] == "fund":
+            return self.j.set_intent(iid, "FILLED", verified=False, error="Declarado por ti")
+        delta = (shares_now - i["before"]["shares"]) * (1 if i["side"] == "BUY" else -1)
+        if delta <= EPS:
+            raise ValueError("Wallbit aún no muestra ese cambio de acciones en tu cuenta.")
+        usd = i["amount"] or delta * i["before"]["price"]
+        self.j.record_fill(iid, delta, usd, estimated=True)
+        self.j.set_intent(iid, "FILLED", verified=False, shares=delta, usd=usd, price=usd / delta, error="Declarada por ti; cifras estimadas")
+
+    # ---------- traspaso ----------
+    async def fund(self, mandate: str, amount: float, plan: str = "") -> dict:
         """Pasa USD de la cuenta corriente a la de inversión, una sola vez."""
-        if self.j.open_intents():
-            raise NeedsReview("Hay una operación anterior sin confirmar.")
-        cash = (await self.api.holdings()).get("USD", 0.0)
-        iid = self.j.new_intent(mandate, "fund", "USD", "FUND", amount, None,
-                                {"cash": cash, "shares": 0, "uuids": [], "price": 1})
+        holdings, checking = await asyncio.gather(self.api.holdings(), self.api.checking())
+        before = {"cash": holdings.get("USD", 0.0), "checking": checking, "shares": 0, "uuids": [], "price": 1}
+        try:
+            iid = self.j.new_intent(mandate, "fund", "USD", "FUND", amount, None, before, plan=plan)
+        except Duplicate as exc:
+            raise NeedsReview(str(exc)) from exc
         self.j.log("fondos", f"Moviendo ${amount:.2f} a la cuenta de inversión", intent=iid)
         try:
             await self.api.fund(amount)
-            self.j.set_intent(iid, "SENT")
+            self.j.set_intent(iid, "ACCEPTED")
         except WallbitError as exc:
             self.j.set_intent(iid, "REJECTED", error=str(exc))
             self.j.log("rechazo", f"No se pudo mover el dinero: {exc}", intent=iid)
@@ -132,14 +239,16 @@ class Executor:
         return self.j.intent(iid)
 
     async def fund_arrived(self, iid: str) -> bool:
-        intent = self.j.intent(iid)
+        """Exige que suba inversión y baje la cuenta corriente en el mismo monto."""
+        i = self.j.intent(iid)
         try:
-            cash = (await self.api.holdings()).get("USD", 0.0)
+            holdings, checking = await asyncio.gather(self.api.holdings(), self.api.checking())
         except WallbitError:
             return False
-        if cash < intent["before"]["cash"] + intent["amount"] * 0.99:
+        cash, need = holdings.get("USD", 0.0), i["amount"] * 0.99
+        if cash < i["before"]["cash"] + need or checking > i["before"]["checking"] - need:
             return False
-        self.j.set_intent(iid, "FILLED", usd=intent["amount"], cash_after=cash)
+        self.j.set_intent(iid, "FILLED", usd=i["amount"], cash_after=cash, verified=True)
         self.j.log("fondos", f"Dinero disponible para invertir: ${cash:.2f}", intent=iid)
         return True
 

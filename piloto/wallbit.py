@@ -104,8 +104,19 @@ class Wallbit:
         return (await self._read("GET", f"/assets/{symbol}"))["data"]
 
     async def trades(self) -> list[dict]:
-        body = await self._read("GET", "/transactions", params={"type": "TRADE", "limit": 50})
-        return (body.get("data") or {}).get("data") or []
+        """Historial de operaciones, todas las páginas (máximo 1000)."""
+        rows: list[dict] = []
+        for page in range(1, 21):
+            data = (await self._read("GET", "/transactions", params={"type": "TRADE", "limit": 50, "page": page})).get("data") or {}
+            rows += data.get("data") or []
+            if page >= int(data.get("pages") or 1):
+                break
+        return rows
+
+    async def rate(self, dest: str = "PEN") -> dict | None:
+        """Tipo de cambio de referencia que guarda Wallbit, con su hora."""
+        data = (await self._read("GET", "/rates", params={"source_currency": "USD", "dest_currency": dest})).get("data") or {}
+        return {"rate": float(data["rate"]), "at": data.get("updated_at"), "moneda": dest} if data.get("rate") else None
 
     async def fee_rate(self) -> tuple[float, float]:
         """Comisión (fracción, fijo USD). La documentación muestra '0.5' y '0.005' para lo mismo."""

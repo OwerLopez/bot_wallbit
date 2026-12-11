@@ -4,9 +4,12 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = ROOT / ".env"
+OFFICIAL_HOST = "api.wallbit.io"
+VAULT = ("Proofline", "wallbit")  # entrada en el almacén seguro del sistema
 
 
 def load_env(path: Path = ENV_FILE) -> None:
@@ -23,17 +26,50 @@ def load_env(path: Path = ENV_FILE) -> None:
             os.environ.setdefault(key.strip(), value)
 
 
-def _key() -> str:
-    """WALLBIT_API_KEY o, igual que wallbit-cli, un archivo privado en WALLBIT_API_KEY_FILE."""
+# ---------- clave ----------
+def vault_get() -> str:
+    try:
+        import keyring
+        return keyring.get_password(*VAULT) or ""
+    except Exception:  # sin almacén disponible (por ejemplo, un servidor Linux)
+        return ""
+
+
+def vault_set(key: str) -> None:
+    import keyring
+    keyring.set_password(*VAULT, key)
+
+
+def vault_delete() -> None:
+    try:
+        import keyring
+        keyring.delete_password(*VAULT)
+    except Exception:
+        pass
+
+
+def find_key() -> tuple[str, str]:
+    """(clave, origen). Prefiere el almacén seguro del sistema; luego entorno y archivo."""
+    if key := vault_get():
+        return key, "almacén seguro"
     if key := os.environ.get("WALLBIT_API_KEY", "").strip():
-        return key
+        return key, "archivo .env"
     file = os.environ.get("WALLBIT_API_KEY_FILE", "").strip()
     path = ROOT / file  # una ruta absoluta reemplaza a ROOT
     if not file or not path.is_file():
-        return ""
+        return "", ""
     text = path.read_text(encoding="utf-8-sig", errors="ignore").strip()
     found = re.search(r"wlb_\w+", text)  # el archivo puede traer texto alrededor de la clave
-    return found.group(0) if found else text
+    return (found.group(0) if found else text), f"archivo {path.name}"
+
+
+def _base_url() -> str:
+    """La clave solo viaja al servidor oficial, por HTTPS."""
+    url = os.environ.get("WALLBIT_BASE_URL", f"https://{OFFICIAL_HOST}").rstrip("/")
+    parts = urlparse(url)
+    if parts.scheme != "https" or parts.netloc != OFFICIAL_HOST:
+        raise SystemExit(f"WALLBIT_BASE_URL debe ser https://{OFFICIAL_HOST}")
+    return url
 
 
 @dataclass(frozen=True)
@@ -44,20 +80,16 @@ class Config:
     hard_cap: float
     symbols: tuple[str, ...]
     db_path: Path
+    key_source: str = ""
+
+    def __repr__(self) -> str:  # la clave nunca aparece en registros ni errores
+        return f"Config(live={self.live}, hard_cap={self.hard_cap}, symbols={self.symbols})"
 
     @classmethod
     def load(cls) -> "Config":
         load_env()
-        symbols = tuple(
-            s.strip().upper()
-            for s in os.environ.get("PILOTO_SYMBOLS", "SPY,QQQ,SGOV").split(",")
-            if s.strip()
-        )
-        return cls(
-            api_key=_key(),
-            base_url=os.environ.get("WALLBIT_BASE_URL", "https://api.wallbit.io").rstrip("/"),
-            live=os.environ.get("PILOTO_LIVE", "0").strip() == "1",
-            hard_cap=float(os.environ.get("PILOTO_HARD_CAP_USD", "100")),
-            symbols=symbols,
-            db_path=Path(os.environ.get("PILOTO_DB", ROOT / "piloto.db")),
-        )
+        symbols = tuple(s.strip().upper() for s in os.environ.get("PILOTO_SYMBOLS", "SPY,QQQ,SGOV").split(",") if s.strip())
+        key, source = find_key()
+        return cls(api_key=key, base_url=_base_url(), live=os.environ.get("PILOTO_LIVE", "0").strip() == "1",
+                   hard_cap=float(os.environ.get("PILOTO_HARD_CAP_USD", "100")), symbols=symbols,
+                   db_path=Path(os.environ.get("PILOTO_DB", ROOT / "piloto.db")), key_source=source)

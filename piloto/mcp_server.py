@@ -22,7 +22,7 @@ server = MCPServer("proofline", instructions=(
 async def _call(path: str, body: dict | None = None) -> dict:
     async with httpx.AsyncClient(base_url=PANEL, transport=transport, timeout=120) as http:
         try:
-            found = re.search(r'const TOKEN = "([^"]+)"', (await http.get("/")).text)
+            found = re.search(r'name="token" content="([^"]+)"', (await http.get("/")).text)
             if not found:
                 return {"error": "El panel no respondió como se esperaba."}
             headers = {"X-Piloto-Token": found.group(1)}
@@ -39,29 +39,29 @@ def _brief(s: dict) -> dict:
     plan = s.get("plan") or {}
     return {"estado": s["state"], "detalle": s["message"], "cuenta": s["account"], "bolsa_abierta": s["market_open"],
             "proxima_apertura": s["next_open"], "dinero_real_activado": s["live"], "posicion": s["position"],
-            "decision": plan.get("decision"), "guardian": (plan.get("verdict") or {}).get("checks"),
+            "decision": plan.get("decision"), "plan": plan.get("ticket"), "guardian": (plan.get("verdict") or {}).get("checks"),
             "bitacora_integra": s["chain_ok"]}
 
 
 @server.tool()
 async def estado() -> dict:
     """Saldo de Wallbit, estado del agente, posición abierta y última decisión."""
-    return _brief(await _call("/api/status"))
+    return _brief(await _call("/api/real/status"))
 
 
 @server.tool()
 async def analizar_inversion(monto_usd: float, perdida_maxima_pct: float = 4) -> dict:
     """Analiza el mercado y el riesgo para un monto. No envía órdenes ni mueve dinero."""
-    return _brief(await _call("/api/analyze", {"amount": monto_usd, "max_loss_pct": perdida_maxima_pct, "allow_funding": True}))
+    return _brief(await _call("/api/real/analyze", {"amount": monto_usd, "max_loss_pct": perdida_maxima_pct, "allow_funding": True}))
 
 
 @server.tool()
 async def recibo_verificable() -> dict:
-    """Prueba de ejecución: transacciones de Wallbit, acciones, efectivo y huella de la bitácora."""
-    return await _call("/api/receipt")
+    """Evidencia de cada operación: qué se comparó con Wallbit, qué coincide y qué falta."""
+    return await _call("/api/real/receipt")
 
 
 @server.tool()
 async def detener() -> dict:
     """Freno de emergencia: no se envían más órdenes. No vende lo ya comprado."""
-    return _brief(await _call("/api/stop", {}))
+    return _brief(await _call("/api/real/stop", {}))

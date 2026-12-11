@@ -29,14 +29,14 @@ Por orden de impacto:
 1. **Clave de idempotencia** en `POST /trades` y `POST /operations/internal`. Elimina la doble compra de raíz.
 2. **Identificador de orden** en la respuesta, y `GET /trades/{id}` para consultarla.
 3. **Cancelación** de órdenes pendientes.
-4. **Órdenes stop** en el servidor: el límite de pérdida funcionaría con la computadora apagada.
+4. **Órdenes `STOP` probadas de punta a punta**: el MCP oficial ya las anuncia. Confirmar si aceptan fracciones y cómo se cancelan permitiría un límite de pérdida que funcione con la computadora apagada.
 5. **Webhooks** de orden ejecutada o rechazada, en lugar de consultas repetidas.
 6. **Límites por clave**: monto máximo y lista de activos por agente, aplicados por Wallbit.
 7. **Entorno de pruebas** público para desarrolladores.
 8. **Acceso de prueba a `trade`** en el plan Classic, con un tope bajo: hoy un desarrollador nuevo no puede probar el ciclo completo sin pagar.
 9. **Documentación de comisiones**: `percentage_fee` aparece como `0.5` y como `0.005`.
 
-Las propuestas 2 a 4 parten de la especificación publicada y de lo reportado por desarrolladores que ya usan la API; conviene confirmarlas con el equipo.
+Las propuestas 2 y 3 parten de la especificación publicada y de lo reportado por desarrolladores que ya usan la API; conviene confirmarlas con el equipo.
 
 ## Integración en la app
 
